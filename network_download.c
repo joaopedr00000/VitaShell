@@ -205,8 +205,11 @@ int downloadFile(const char *src, const char *dst, FileProcessParam *param) {
   }
 
 ERROR_EXIT:
-  if (fd >= 0)
-    sceIoClose(fd);
+  if (fd >= 0) {
+    int close_res=sceIoClose(fd);
+    if(res>=0 && close_res<0)res=close_res;
+    if(res<0 || !ret)sceIoRemove(dst);
+  }
 
   if (reqId >= 0)
     sceHttpDeleteRequest(reqId);

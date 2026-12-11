@@ -27,6 +27,9 @@ static SceUID threads[2] = {-1,-1};
 static int lanes[2] = {-1,-1};
 static uint32_t sequence;
 static int manager, selection, enabled, boosted, saved_clock, applied_clock;
+static uint64_t last_frame, window_start;
+static unsigned frames, slow_frames;
+static int worker_priority=0x60;
 static int readState(Job *j) { return __atomic_load_n(&j->state, __ATOMIC_ACQUIRE); }
 static void state(Job *j, int value) { __atomic_store_n(&j->state,value,__ATOMIC_RELEASE); }
 static int live(int s) { return s == J_QUEUED || s == J_RUNNING || s == J_REGISTER; }
@@ -134,6 +137,23 @@ static void unboost(void) {
     scePowerSetArmClockFrequency(saved_clock);
   powerUnlock(); boosted=0;
 }
+/* Adapt worker CPU priority to sustained UI frame time, without pinning normal cores. */
+static void adaptWorkload(void) {
+  uint64_t now=sceKernelGetProcessTimeWide();
+  if(!installJobsActive()) {last_frame=window_start=0;frames=slow_frames=0;worker_priority=0x60;return;}
+  if(!window_start)window_start=now;
+  if(last_frame && now>last_frame) {++frames;if(now-last_frame>25000)++slow_frames;}
+  last_frame=now;
+  if(now-window_start<1000000 || !frames)return;
+  int target=worker_priority;
+  if(slow_frames*4>frames)target=0x80;
+  else if(slow_frames*10<frames)target=0x60;
+  if(target!=worker_priority) {
+    worker_priority=target;
+    for(int l=0;l<2;l++)if(threads[l]>=0)sceKernelChangeThreadPriority(threads[l],target);
+  }
+  window_start=now;frames=slow_frames=0;
+}
 void installJobsPump(void) {
   if (!enabled) return;
   sceKernelLockLwMutex(&jobs_mutex,1,NULL);
@@ -143,6 +163,7 @@ void installJobsPump(void) {
       sceKernelDeleteThread(threads[l]); threads[l]=-1; lanes[l]=-1;
     }
   }
+  adaptWorkload();
   if (installJobsActive()) boost();
   for (int l=0;l<2;l++) {
     if (threads[l]>=0) continue;
@@ -154,10 +175,10 @@ void installJobsPump(void) {
     lanes[l]=next; state(j,J_RUNNING);
     // The optional fourth core is tried for the second worker; normal affinity is the fallback.
     SceUID id=-1;
-    if(l) id=sceKernelCreateThread("vpk_worker4",installWorker,0x60,0x80000,0,0x80000,NULL);
-    if(id<0) id=sceKernelCreateThread("vpk_worker",installWorker,0x60,0x80000,0,0,NULL);
+    if(l) id=sceKernelCreateThread("vpk_worker4",installWorker,worker_priority,0x80000,0,0x80000,NULL);
+    if(id<0) id=sceKernelCreateThread("vpk_worker",installWorker,worker_priority,0x80000,0,0,NULL);
     int started=id<0?-1:sceKernelStartThread(id,sizeof(l),&l);
-    if(l && id>=0 && started<0) {sceKernelDeleteThread(id);id=sceKernelCreateThread("vpk_worker",installWorker,0x60,0x80000,0,0,NULL);started=id<0?-1:sceKernelStartThread(id,sizeof(l),&l);}
+    if(l && id>=0 && started<0) {sceKernelDeleteThread(id);id=sceKernelCreateThread("vpk_worker",installWorker,worker_priority,0x80000,0,0,NULL);started=id<0?-1:sceKernelStartThread(id,sizeof(l),&l);}
     if(id<0 || started<0) {
       if(id>=0) sceKernelDeleteThread(id);
       j->error=-1; state(j,J_FAILED); lanes[l]=-1;
@@ -234,7 +255,9 @@ void installJobsDraw(void) {
       Job *j=&jobs[lanes[l]]; if(!live(readState(j)))continue;
       int y=SCREEN_HEIGHT-33-row++*27;
       vita2d_draw_rectangle(SCREEN_WIDTH-210,y,200,25,0xE0202020);
-      pgf_draw_textf(SCREEN_WIDTH-200,y-2,0xFFFFFFFF,"%s  %d%%",j->titleid,__atomic_load_n(&j->progress,__ATOMIC_ACQUIRE));
+      const char *name=strrchr(j->path,'/');if(!name)name=strrchr(j->path,':');name=name?name+1:j->path;
+      char label[48];snprintf(label,sizeof(label),"%.13s  %d%%",name,__atomic_load_n(&j->progress,__ATOMIC_ACQUIRE));
+      pgf_draw_text(SCREEN_WIDTH-200,y-2,0xFFFFFFFF,label);
     }
   }
   sceKernelUnlockLwMutex(&jobs_mutex,1);

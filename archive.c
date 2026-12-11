@@ -985,9 +985,10 @@ int ReadArchiveFile(const char *file, void *buf, int size) {
   if (fd < 0)
     return fd;
 
-  int read = archiveFileRead(fd, buf, size);
+  int total=0;
+  while(total<size) {int n=archiveFileRead(fd,(char *)buf+total,size-total);if(n<0){archiveFileClose(fd);return n;}if(!n)break;total+=n;}
   archiveFileClose(fd);
-  return read;
+  return total;
 }
 
 int archiveNeedPassword() {
