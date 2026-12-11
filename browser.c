@@ -25,6 +25,7 @@
 #include "makezip.h"
 #include "package_installer.h"
 #include "install_jobs.h"
+#include "file_search.h"
 #include "context_menu.h"
 #include "archive.h"
 #include "photo.h"
@@ -483,6 +484,7 @@ int shortCuts() {
 static int fileBrowserMenuCtrl() {
   int refresh = 0;
 
+  if (fileSearchCtrl()) return 0;
   if (installJobsCtrl()) return 0;
   int installing = installJobsActive();
   // Short cuts combo
@@ -1031,7 +1033,7 @@ int browserMain() {
     drawContextMenu();
     drawAdhocDialog();
     drawPropertyDialog();
-    if (getDialogStep() == DIALOG_STEP_NONE) installJobsDraw();
+    if (getDialogStep() == DIALOG_STEP_NONE) { installJobsDraw(); fileSearchDraw(); }
 
     // End drawing
     endDrawing();

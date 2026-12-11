@@ -9,6 +9,7 @@
 #include "file.h"
 #include "utils.h"
 #include "language.h"
+#include "sfo.h"
 
 #define JOB_LIMIT 16
 #define JOB_ROOT "ux0:data/vitashell_jobs"
@@ -96,9 +97,14 @@ static int installWorker(SceSize argc,void *arg) {
   uint64_t value=0;
   FileProcessParam p={&value,j->total,lane?progress1:progress0,lane?cancel1:cancel0};
   res=extractVpkSequential(j->path,j->stage,&p);
-  if (res<=0 || canceled(lane)) goto done;
+  if (res<=0 || canceled(lane)) { if (canceled(lane)) res=0; goto done; }
   res=makeHeadBinAt(j->stage);
   if (res<0) goto done;
+  char sfo_path[192], extracted_id[12]={0}; void *sfo=NULL;
+  snprintf(sfo_path,sizeof(sfo_path),"%s/sce_sys/param.sfo",j->stage);
+  int size=allocateReadFile(sfo_path,&sfo);
+  if(size<0 || !validPackageSfo(sfo,size) || getSfoString(sfo,"TITLE_ID",extracted_id,sizeof(extracted_id))<0 || strcmp(extracted_id,j->titleid)) {free(sfo);res=-1;goto done;}
+  free(sfo);
   sceKernelLockLwMutex(&promote_mutex,1,NULL);
   if (canceled(lane)) { sceKernelUnlockLwMutex(&promote_mutex,1); res=0; goto done; }
   state(j,J_REGISTER);
@@ -150,7 +156,9 @@ void installJobsPump(void) {
     SceUID id=-1;
     if(l) id=sceKernelCreateThread("vpk_worker4",installWorker,0x60,0x80000,0,0x80000,NULL);
     if(id<0) id=sceKernelCreateThread("vpk_worker",installWorker,0x60,0x80000,0,0,NULL);
-    if(id<0 || sceKernelStartThread(id,sizeof(l),&l)<0) {
+    int started=id<0?-1:sceKernelStartThread(id,sizeof(l),&l);
+    if(l && id>=0 && started<0) {sceKernelDeleteThread(id);id=sceKernelCreateThread("vpk_worker",installWorker,0x60,0x80000,0,0,NULL);started=id<0?-1:sceKernelStartThread(id,sizeof(l),&l);}
+    if(id<0 || started<0) {
       if(id>=0) sceKernelDeleteThread(id);
       j->error=-1; state(j,J_FAILED); lanes[l]=-1;
     } else threads[l]=id;

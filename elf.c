@@ -190,3 +190,39 @@ char *uncompressBuffer(const Elf32_Ehdr *ehdr, const Elf32_Phdr *phdr, const seg
   }
   return out;
 }
+
+/* Bounds-checked import inspection used for untrusted VPK entries. */
+int checkForUnsafeImportsBounded(const Elf32_Ehdr *ehdr,const Elf32_Phdr *phdr,const void *data,size_t size) {
+  const unsigned char *base=data;
+  uint32_t offset=ehdr->e_entry&0x3FFFFFFF;
+  if(offset>size || sizeof(SceModuleInfo)>size-offset) return -1;
+  SceModuleInfo m; memcpy(&m,base+offset,sizeof(m));
+  if(m.impTop>m.impBtm || m.impBtm>size) return -1;
+  uint32_t i=m.impTop;
+  int result=0;
+  while(i<m.impBtm) {
+    uint16_t len;
+    if(m.impBtm-i<sizeof(len)) return -1;
+    memcpy(&len,base+i,sizeof(len));
+    if((len!=sizeof(SceImportsTable2xx)&&len!=sizeof(SceImportsTable3xx))||len>m.impBtm-i) return -1;
+    SceImportsTable2xx raw; memset(&raw,0,sizeof(raw)); memcpy(&raw,base+i,len);
+    SceImportsTable3xx t; convertToImportsTable3xx(&raw,&t);
+    uintptr_t ptr=(uintptr_t)t.lib_name;
+    if(ptr<phdr->p_vaddr || ptr-phdr->p_vaddr>=size) return -1;
+    size_t n=ptr-phdr->p_vaddr;
+    const char *name=(const char *)base+n;
+    if(!memchr(name,0,size-n)) return -1;
+    if(!strcmp(name,"SceVshBridge")&&t.num_functions) {
+      uint32_t nid=t.func_nid_table;
+      if(nid<phdr->p_vaddr) return -1;
+      size_t start=nid-phdr->p_vaddr;
+      if(start>size || (size_t)t.num_functions>(size-start)/4) return -1;
+      for(unsigned j=0;j<t.num_functions;j++) {
+        uint32_t v; memcpy(&v,base+start+j*4,4);
+        if(v==0x3C522C35||v==0x35BC26AC) result=2;
+      }
+    } else if((!strcmp(name,"ScePromoterUtil")||!strcmp(name,"SceShellSvc"))&&result<1) result=1;
+    i+=len;
+  }
+  return result;
+}

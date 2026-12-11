@@ -56,16 +56,21 @@ int allocateReadFile(const char *file, void **buffer) {
   int size = sceIoLseek32(fd, 0, SCE_SEEK_END);
   sceIoLseek32(fd, 0, SCE_SEEK_SET);
 
-  *buffer = malloc(size);
+  if (size < 0) { sceIoClose(fd); return size; }
+  *buffer = malloc(size ? size : 1);
   if (!*buffer) {
     sceIoClose(fd);
     return VITASHELL_ERROR_NO_MEMORY;
   }
 
-  int read = sceIoRead(fd, *buffer, size);
+  int got = 0;
+  while (got < size) {
+    int n = sceIoRead(fd, (char *)*buffer + got, size - got);
+    if (n <= 0) { free(*buffer); *buffer = NULL; sceIoClose(fd); return n < 0 ? n : -1; }
+    got += n;
+  }
   sceIoClose(fd);
-
-  return read;
+  return got;
 }
 
 int ReadFile(const char *file, void *buf, int size) {

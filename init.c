@@ -291,7 +291,7 @@ static void initNet() {
   sceSslInit(300 * 1024);
   sceHttpInit(40 * 1024);
 
-  sceHttpsDisableOption(SCE_HTTPS_FLAG_SERVER_VERIFY);
+  /* Keep the SDK's HTTPS server verification enabled. */
 
   sceNetAdhocInit();
 
@@ -334,7 +334,7 @@ void installDefaultFiles() {
 
 void initVitaShell() {
   // Set CPU to 444mhz
-  scePowerSetArmClockFrequency(444);
+  if (scePowerGetArmClockFrequency() < 444) scePowerSetArmClockFrequency(444);
 
   // Init SceShellUtil events
   sceShellUtilInitEvents(0);

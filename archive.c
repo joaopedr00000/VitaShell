@@ -417,94 +417,77 @@ void freeArchiveNodes(ArchiveFileNode *curr) {
   }
 }
 
-int archiveCheckFilesForUnsafeFself() {  
-  // Open archive file
-  struct archive *archive = open_archive(archive_file);
-  if (!archive)
-    return 0;
-  
-  // Traverse
-  while (1) {
-    struct archive_entry *archive_entry;
-    int res = archive_read_next_header(archive, &archive_entry);
-    if (res == ARCHIVE_EOF)
-      break;
-    
-    if (res != ARCHIVE_OK) {
-      archive_read_free(archive);
-      return 0;
-    }
-    
-    // Get entry information
-    const char *name = archive_entry_pathname(archive_entry);
-    const struct stat *stat = archive_entry_stat(archive_entry);
-        
-    // Read magic
-    uint32_t magic = 0;
-    archive_read_data(archive, &magic, sizeof(uint32_t));
-    
-    // SCE magic
-    if (magic == 0x00454353) {
-      char sce_header[0x84];
-      archive_read_data(archive, sce_header, sizeof(sce_header));
-
-      uint64_t elf1_offset = *(uint64_t *)(sce_header + 0x3C);
-      uint64_t phdr_offset = *(uint64_t *)(sce_header + 0x44);
-      uint64_t section_info_offset = *(uint64_t *)(sce_header + 0x54);
-
-      // jump to ehdr
-      // Until here we have read 0x88 bytes
-      int i;
-      for (i = 0; i < elf1_offset - 0x88; i += sizeof(uint32_t)) {
-        uint32_t dummy = 0;
-        archive_read_data(archive, &dummy, sizeof(uint32_t));
-      }
-
-      // Check imports
-      char *buffer = malloc(stat->st_size);
-      if (buffer) {
-        archive_read_data(archive, buffer, stat->st_size);
-
-        Elf32_Ehdr *ehdr = (Elf32_Ehdr*)buffer;
-        Elf32_Phdr *phdr = (Elf32_Phdr*)(buffer + phdr_offset - elf1_offset);
-        segment_info *info = (segment_info*)(buffer + section_info_offset - elf1_offset);
-
-        // segment is a pointer to the first segment
-        char *segment = buffer + info->offset - elf1_offset;
-
-        // zlib compress magic
-        char *uncompressed_buffer = NULL;
-        if (segment[0] == 0x78) {
-          // uncompressedBuffer will return uncompressed segments
-          uncompressed_buffer = uncompressBuffer(ehdr, phdr, info, segment);
-          if (uncompressed_buffer) {
-            segment = uncompressed_buffer;
-          }
-        }
-
-        int unsafe = checkForUnsafeImports(ehdr, phdr, segment);
-
-        if (uncompressed_buffer)
-          free(uncompressed_buffer);
-        free(buffer);
-
-        if (unsafe) {
-          archive_read_free(archive);
-          return unsafe;
-        }
-      }
-
-      // Check authid flag
-      uint64_t authid = *(uint64_t *)(sce_header + 0x7C);
-      if (authid != 0x2F00000000000002) {
-        archive_read_free(archive);
-        return 1; // Unsafe
-      }
-    }
+int checkForUnsafeImportsBounded(const Elf32_Ehdr *ehdr, const Elf32_Phdr *phdr, const void *data, size_t size);
+static int readArchiveExact(struct archive *ar, void *data, size_t size) {
+  size_t got=0;
+  while(got<size) {
+    ssize_t n=archive_read_data(ar,(char *)data+got,size-got);
+    if(n<=0) return -1;
+    got+=(size_t)n;
   }
-
-  archive_read_free(archive);
   return 0;
+}
+static int rangeValid(uint64_t offset,uint64_t length,uint64_t size) {
+  return offset<=size && length<=size-offset;
+}
+static uint64_t readU64(const void *p) { uint64_t v; memcpy(&v,p,sizeof(v)); return v; }
+static int inspectSelf(const unsigned char *buf,size_t size) {
+  if(size<0x88) return -1;
+  uint64_t elf=readU64(buf+0x40), ph=readU64(buf+0x48), si=readU64(buf+0x58);
+  uint64_t auth=readU64(buf+0x80);
+  if(!rangeValid(elf,sizeof(Elf32_Ehdr),size)) return -1;
+  Elf32_Ehdr eh; memcpy(&eh,buf+elf,sizeof(eh));
+  if(memcmp(eh.e_ident,"\x7f""ELF",4)||!eh.e_phnum||eh.e_phnum>128) return -1;
+  if(!rangeValid(ph,(uint64_t)eh.e_phnum*sizeof(Elf32_Phdr),size) ||
+     !rangeValid(si,(uint64_t)eh.e_phnum*sizeof(segment_info),size)) return -1;
+  unsigned idx=eh.e_entry>>30;
+  if(idx>=eh.e_phnum) return -1;
+  Elf32_Phdr p; segment_info s;
+  memcpy(&p,buf+ph+idx*sizeof(p),sizeof(p)); memcpy(&s,buf+si+idx*sizeof(s),sizeof(s));
+  if(!rangeValid(s.offset,s.length,size)||!p.p_filesz||p.p_filesz>64*1024*1024) return -1;
+  if(s.encryption==1) return 2; // Cannot inspect encrypted imports; never label them safe.
+  int result=-1;
+  if(s.compression==1) {
+    if(s.length<p.p_filesz) return -1;
+    result=checkForUnsafeImportsBounded(&eh,&p,buf+s.offset,p.p_filesz);
+  } else if(s.compression==2) {
+    unsigned char *decoded=malloc(p.p_filesz);
+    if(!decoded) return -1;
+    uLongf count=p.p_filesz;
+    if(uncompress(decoded,&count,buf+s.offset,s.length)==Z_OK && count==p.p_filesz)
+      result=checkForUnsafeImportsBounded(&eh,&p,decoded,count);
+    free(decoded);
+  }
+  if(result==0 && auth!=0x2F00000000000002ULL) result=1;
+  return result;
+}
+int archiveCheckFilesForUnsafeFself() {
+  struct archive *ar=open_archive(archive_file);
+  if(!ar) return -1;
+  int result=0;
+  for(;;) {
+    struct archive_entry *e;
+    int status=archive_read_next_header(ar,&e);
+    if(status==ARCHIVE_EOF) break;
+    if(status!=ARCHIVE_OK) { result=-1; break; }
+    if(archive_entry_filetype(e)!=AE_IFREG) continue;
+    int64_t size=archive_entry_size(e);
+    if(size<0) {result=-1;break;}
+    if(size<4) continue;
+    uint32_t magic;
+    if(readArchiveExact(ar,&magic,sizeof(magic))<0) {result=-1;break;}
+    if(magic!=0x00454353) continue;
+    if(size>64*1024*1024 || size<0x88) {result=-1;break;}
+    unsigned char *buf=malloc(size);
+    if(!buf) {result=-1;break;}
+    memcpy(buf,&magic,4);
+    int r=readArchiveExact(ar,buf+4,size-4)<0?-1:inspectSelf(buf,size);
+    free(buf);
+    if(r<0) {result=-1;break;}
+    if(r>result) result=r;
+  }
+  archive_read_free(ar);
+  return result;
 }
 
 int fileListGetArchiveEntries(FileList *list, const char *path, int sort) {
@@ -658,11 +641,55 @@ static struct archive *openVpkReader(const char *file) {
   }
   return ar;
 }
+typedef struct {
+  SceUID ready, done, thread, fd;
+  const void *data;
+  int size, result;
+} VpkWriter;
+static int vpkWriterThread(SceSize argc, void *args) {
+  VpkWriter *w=*(VpkWriter **)args;
+  for(;;) {
+    sceKernelWaitSema(w->ready,1,NULL);
+    if(w->size==0) break;
+    w->result=writeAll(w->fd,w->data,w->size);
+    sceKernelSignalSema(w->done,1);
+  }
+  return 0;
+}
+static int vpkWriterStart(VpkWriter *w) {
+  w->ready=w->done=w->thread=-1;
+  w->ready=sceKernelCreateSema("vpk_write_ready",0,0,1,NULL);
+  w->done=sceKernelCreateSema("vpk_write_done",0,1,1,NULL);
+  if(w->ready<0||w->done<0) goto fail;
+  w->thread=sceKernelCreateThread("vpk_writer",vpkWriterThread,0x70,0x10000,0,0,NULL);
+  if(w->thread<0 || sceKernelStartThread(w->thread,sizeof(w),&w)<0) goto fail;
+  return 1;
+fail:
+  if(w->thread>=0) sceKernelDeleteThread(w->thread);
+  if(w->ready>=0) sceKernelDeleteSema(w->ready);
+  if(w->done>=0) sceKernelDeleteSema(w->done);
+  w->thread=-1; return 0;
+}
+static int vpkWriterDrain(VpkWriter *w) {
+  sceKernelWaitSema(w->done,1,NULL);
+  int r=w->result;
+  sceKernelSignalSema(w->done,1);
+  return r;
+}
+static void vpkWriterStop(VpkWriter *w) {
+  if(w->thread<0) return;
+  vpkWriterDrain(w);
+  w->size=0; sceKernelSignalSema(w->ready,1);
+  sceKernelWaitThreadEnd(w->thread,NULL,NULL); sceKernelDeleteThread(w->thread);
+  sceKernelDeleteSema(w->ready); sceKernelDeleteSema(w->done);
+}
 int extractVpkSequential(const char *file, const char *dst, FileProcessParam *param) {
   struct archive *ar = openVpkReader(file);
   if (!ar) return -1;
   const int chunk = 512 * 1024;
-  void *buf = memalign(4096, chunk);
+  void *buf = memalign(4096, chunk), *other=memalign(4096,chunk);
+  VpkWriter writer={0}; writer.thread=-1;
+  int async=buf&&other&&vpkWriterStart(&writer);
   int result = -1;
   if (!buf || vpkMakeDirectory(dst) < 0) goto done;
   for (;;) {
@@ -709,12 +736,19 @@ int extractVpkSequential(const char *file, const char *dst, FileProcessParam *pa
         int n = archive_read_data(ar, buf, chunk);
         if (n < 0) { ok = 0; break; }
         if (!n) break;
-        if (writeAll(fd, buf, n) != n) { ok = 0; break; }
+        if(async) {
+          sceKernelWaitSema(writer.done,1,NULL);
+          if(writer.result<0) {sceKernelSignalSema(writer.done,1);ok=0;break;}
+          writer.fd=fd;writer.data=buf;writer.size=n;
+          sceKernelSignalSema(writer.ready,1);
+          void *tmp=buf;buf=other;other=tmp;
+        } else if (writeAll(fd, buf, n) != n) { ok = 0; break; }
         total += n;
         if (param && param->value) *param->value += n;
         if (param && param->SetProgress) param->SetProgress(param->value ? *param->value : 0, param->max);
         if (param && param->cancelHandler && param->cancelHandler()) { result = 0; ok = 0; break; }
       }
+      if(async && vpkWriterDrain(&writer)<0) ok=0;
       if (archive_entry_size(entry) < 0 || total != (uint64_t)archive_entry_size(entry)) ok = 0;
       if (sceIoClose(fd) < 0) ok = 0;
       if (!ok) { sceIoRemove(path); break; }
@@ -722,7 +756,8 @@ int extractVpkSequential(const char *file, const char *dst, FileProcessParam *pa
     if (param && param->SetProgress) param->SetProgress(param->value ? *param->value : 0, param->max);
   }
 done:
-  free(buf);
+  vpkWriterStop(&writer);
+  free(other); free(buf);
   if (archive_read_free(ar) != ARCHIVE_OK && result > 0) result = -1;
   return result;
 }
@@ -905,6 +940,7 @@ int archiveFileOpen(const char *file, int flags, SceMode mode) {
     
     if (res != ARCHIVE_OK) {
       archive_read_free(archive_fd);
+      archive_fd = NULL;
       return -1;
     }
     
@@ -989,8 +1025,7 @@ int archiveOpen(const char *file) {
   // Read magic
   uint32_t magic;
   int read = ReadFile(file, &magic, sizeof(uint32_t));
-  if (read < 0)
-    return read;
+  if (read != sizeof(uint32_t)) return read < 0 ? read : -1;
   
   // PSARC file
   is_psarc = 0;
@@ -1018,6 +1053,7 @@ int archiveOpen(const char *file) {
   memset(&root_stat, 0, sizeof(SceIoStat));
   root_stat.st_mode = SCE_S_IFDIR;
   archive_root = createArchiveNode("/", &root_stat);
+  if (!archive_root) { archive_read_free(archive); return VITASHELL_ERROR_NO_MEMORY; }
   
   // Traverse
   while (1) {
@@ -1028,6 +1064,7 @@ int archiveOpen(const char *file) {
     
     if (res != ARCHIVE_OK) {
       archive_read_free(archive);
+      freeArchiveNodes(archive_root); archive_root=NULL;
       return -1;
     }
     

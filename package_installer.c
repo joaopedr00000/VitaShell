@@ -99,12 +99,9 @@ int promoteApp(const char *path) {
     return res;
 
   res = sceSysmoduleLoadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
-  if (res < 0)
-    return res;
-
+  if (res < 0) { unloadScePaf(); return res; }
   res = scePromoterUtilityInit();
-  if (res < 0)
-    return res;
+  if (res < 0) { sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL); unloadScePaf(); return res; }
 
   int promote = scePromoterUtilityPromotePkgWithRif(path, 1);
   int exit_res = scePromoterUtilityExit();
@@ -390,8 +387,9 @@ int install_thread(SceSize args_size, InstallArguments *args) {
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
     if (fd >= 0) {
       char buffer[0x88];
-      sceIoRead(fd, buffer, sizeof(buffer));
+      int n = sceIoRead(fd, buffer, sizeof(buffer));
       sceIoClose(fd);
+      if (n != sizeof(buffer)) { closeWaitDialog(); errorDialog(-1); goto EXIT; }
 
       // Team molecule's request: Full permission access warning
       uint64_t authid = *(uint64_t *)(buffer + 0x80);

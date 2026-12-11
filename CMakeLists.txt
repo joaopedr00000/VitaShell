@@ -97,6 +97,7 @@ add_executable(VitaShell
   makezip.c
   package_installer.c
   install_jobs.c
+  file_search.c
   refresh.c
   network_update.c
   network_download.c
