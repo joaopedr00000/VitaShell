@@ -239,3 +239,7 @@ void psvs_gui_compact(void) {
 """
 edit("src/gui.c",gui)
 print("Original PSVshell patched: compact OSD; original module/OC retained.")
+
+# VitaSDK 2026 header/API compatibility; retain the underlying calls and ABI.
+edit("src/main.c",lambda s:s.replace("bool ksceSblAimgrIsGenuineDolce();","int ksceSblAimgrIsGenuineDolce(void);").replace("ksceKernelMemcpyKernelToUser((uintptr_t)&pad_data[i].buttons","ksceKernelCopyToUser((void *)&pad_data[i].buttons"))
+edit("src/gui.c",lambda s:s.replace("int vsnprintf(char *s, size_t n, const char *format, va_list arg);","int vsnprintf(char *s, size_t n, const char *format, va_list arg);\nSceUInt32 ksceKernelGetProcessTimeLowCore(void);").replace("ksceKernelMemcpyKernelToUser((uintptr_t)(px + xx)","ksceKernelCopyToUser((void *)(px + xx)").replace("ksceKernelMemcpyKernelToUser(\n            (uintptr_t)&","ksceKernelCopyToUser(\n            (void *)&").replace("ksceKernelMemcpyUserToKernel(row,dst","ksceKernelCopyFromUser(row,(const void *)dst").replace("ksceKernelMemcpyKernelToUser(dst,row","ksceKernelCopyToUser((void *)dst,row"))
