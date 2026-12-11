@@ -79,12 +79,24 @@ int ReadFile(const char *file, void *buf, int size) {
   return read;
 }
 
+int writeAll(SceUID fd, const void *buf, int size) {
+  const unsigned char *p = buf;
+  int done = 0;
+  while (done < size) {
+    int n = sceIoWrite(fd, p + done, size - done);
+    if (n < 0) return n;
+    if (n == 0 || n > size - done) return VITASHELL_ERROR_INTERNAL;
+    done += n;
+  }
+  return done;
+}
+
 int WriteFile(const char *file, const void *buf, int size) {
   SceUID fd = sceIoOpen(file, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
   if (fd < 0)
     return fd;
 
-  int written = sceIoWrite(fd, buf, size);
+  int written = writeAll(fd, buf, size);
 
   sceIoClose(fd);
   return written;
@@ -355,6 +367,7 @@ int copyFile(const char *src_path, const char *dst_path, FileProcessParam *param
   }
 
   void *buf = memalign(4096, TRANSFER_SIZE);
+  if (!buf) { sceIoClose(fdsrc); sceIoClose(fddst); sceIoRemove(dst_path); return VITASHELL_ERROR_INTERNAL; }
 
   while (1) {
     int read = sceIoRead(fdsrc, buf, TRANSFER_SIZE);
@@ -373,7 +386,7 @@ int copyFile(const char *src_path, const char *dst_path, FileProcessParam *param
     if (read == 0)
       break;
 
-    int written = sceIoWrite(fddst, buf, read);
+    int written = writeAll(fddst, buf, read);
 
     if (written < 0) {
       free(buf);
@@ -1000,6 +1013,49 @@ int fileListGetDeviceEntries(FileList *list) {
   return 0;
 }
 
+/* Stable linked-list mergesort; keeps the original folder and natural-name rules. */
+static int entryBefore(const FileListEntry *a, const FileListEntry *b, int sort) {
+  if (!strcmp(a->name, DIR_UP)) return 1;
+  if (!strcmp(b->name, DIR_UP)) return 0;
+  if (a->is_folder != b->is_folder)
+    return sort == SORT_BY_NAME ? a->is_folder > b->is_folder : a->is_folder < b->is_folder;
+  if (sort == SORT_BY_SIZE && !a->is_folder && a->size != b->size)
+    return a->size > b->size;
+  if (sort == SORT_BY_DATE) {
+    SceRtcTick at, bt;
+    sceRtcGetTick(&a->mtime, &at); sceRtcGetTick(&b->mtime, &bt);
+    if (at.tick != bt.tick) return at.tick > bt.tick;
+  }
+  char an[MAX_NAME_LENGTH], bn[MAX_NAME_LENGTH];
+  snprintf(an, sizeof(an), "%s", a->name);
+  snprintf(bn, sizeof(bn), "%s", b->name);
+  removeEndSlash(an); removeEndSlash(bn);
+  return strnatcasecmp(an, bn) <= 0;
+}
+static FileListEntry *mergeEntries(FileListEntry *head, int sort) {
+  if (!head || !head->next) return head;
+  FileListEntry *slow = head, *fast = head->next;
+  while (fast && fast->next) { slow = slow->next; fast = fast->next->next; }
+  FileListEntry *right = slow->next;
+  slow->next = NULL;
+  FileListEntry *left = mergeEntries(head, sort);
+  right = mergeEntries(right, sort);
+  FileListEntry *out = NULL, **tail = &out;
+  while (left && right) {
+    FileListEntry **pick = entryBefore(left, right, sort) ? &left : &right;
+    *tail = *pick; *pick = (*pick)->next; tail = &(*tail)->next;
+  }
+  *tail = left ? left : right;
+  return out;
+}
+static void sortDirectoryEntries(FileList *list, int sort) {
+  if (sort == SORT_NONE) return;
+  list->head = mergeEntries(list->head, sort);
+  FileListEntry *prev = NULL;
+  for (FileListEntry *e = list->head; e; e = e->next) { e->previous = prev; prev = e; }
+  list->tail = prev;
+}
+
 int fileListGetDirectoryEntries(FileList *list, const char *path, int sort) {
   if (!list)
     return VITASHELL_ERROR_ILLEGAL_ADDR;
@@ -1016,7 +1072,7 @@ int fileListGetDirectoryEntries(FileList *list, const char *path, int sort) {
     entry->is_folder = 1;
     entry->type = FILE_TYPE_UNKNOWN;
     entry->is_symlink = 0;
-    fileListAddEntry(list, entry, sort);
+    fileListAddEntry(list, entry, SORT_NONE);
   }
 
   int res = 0;
@@ -1075,14 +1131,14 @@ int fileListGetDirectoryEntries(FileList *list, const char *path, int sort) {
         memcpy(&entry->mtime, (SceDateTime *) &dir.d_stat.st_mtime, sizeof(SceDateTime));
         memcpy(&entry->atime, (SceDateTime *) &dir.d_stat.st_atime, sizeof(SceDateTime));
 
-        fileListAddEntry(list, entry, sort);
+        fileListAddEntry(list, entry, SORT_NONE);
       }
     }
   } while (res > 0);
 
   sceIoDclose(dfd);
-
-  return 0;
+  sortDirectoryEntries(list, sort);
+  return res < 0 ? res : 0;
 }
 
 int fileListGetEntries(FileList *list, const char *path, int sort) {

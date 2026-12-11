@@ -107,6 +107,7 @@ typedef struct {
 int allocateReadFile(const char *file, void **buffer);
 int ReadFile(const char *file, void *buf, int size);
 int WriteFile(const char *file, const void *buf, int size);
+int writeAll(SceUID fd, const void *buf, int size);
 
 int checkFileExist(const char *file);
 int checkFolderExist(const char *folder);

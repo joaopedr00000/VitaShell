@@ -628,6 +628,86 @@ int getArchivePathInfo(const char *path, uint64_t *size, uint32_t *folders,
   return 1;
 }
 
+/* VPK-only fast path. The generic archive browser retains its old API. */
+static int vpkMakeDirectory(const char *path) {
+  int res = sceIoMkdir(path, 0777);
+  if (res == SCE_ERROR_ERRNO_EEXIST) {
+    SceIoStat st;
+    res = sceIoGetstat(path, &st);
+    if (res >= 0 && !SCE_S_ISDIR(st.st_mode)) return -1;
+  }
+  return res;
+}
+
+int extractVpkSequential(const char *file, const char *dst, FileProcessParam *param) {
+  struct archive *ar = open_archive(file);
+  if (!ar) return -1;
+  const int chunk = 512 * 1024;
+  void *buf = memalign(4096, chunk);
+  int result = -1;
+  if (!buf || vpkMakeDirectory(dst) < 0) goto done;
+  for (;;) {
+    struct archive_entry *entry;
+    if (param && param->cancelHandler && param->cancelHandler()) { result = 0; break; }
+    int status = archive_read_next_header(ar, &entry);
+    if (status == ARCHIVE_EOF) { result = 1; break; }
+    if (status != ARCHIVE_OK) break;
+    const char *name = archive_entry_pathname(entry);
+    if (!name) break;
+    while (name[0] == '.' && name[1] == '/') name += 2;
+    if (!*name && archive_entry_filetype(entry) == AE_IFDIR) continue;
+    if (!*name || *name == '/' || strchr(name, '\\') || strchr(name, ':')) break;
+    if (archive_entry_symlink(entry) || archive_entry_hardlink(entry)) break;
+    int kind = archive_entry_filetype(entry);
+    if (kind != AE_IFREG && kind != AE_IFDIR) break;
+    char path[MAX_PATH_LENGTH];
+    int count = snprintf(path, sizeof(path), "%s/%s", dst, name);
+    if (count < 0 || count >= sizeof(path)) break;
+    size_t len = strlen(path);
+    if (len && path[len-1] == '/') path[--len] = '\0';
+    char *part = path + strlen(dst) + 1;
+    int bad = 0;
+    for (char *p = part;; ++p) {
+      if (*p == '/' || *p == '\0') {
+        size_t n = p - part;
+        if (!n || (n == 1 && part[0] == '.') || (n == 2 && part[0] == '.' && part[1] == '.')) { bad = 1; break; }
+        if (!*p) break;
+        *p = '\0'; int r = vpkMakeDirectory(path); *p = '/';
+        if (r < 0) { bad = 1; break; }
+        part = p + 1;
+      }
+    }
+    if (bad) break;
+    if (kind == AE_IFDIR) {
+      if (vpkMakeDirectory(path) < 0) break;
+      if (param && param->value) *param->value += DIRECTORY_SIZE;
+    } else {
+      SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_EXCL, 0777);
+      if (fd < 0) { result = fd; break; }
+      int ok = 1;
+      uint64_t total = 0;
+      for (;;) {
+        int n = archive_read_data(ar, buf, chunk);
+        if (n < 0) { ok = 0; break; }
+        if (!n) break;
+        if (writeAll(fd, buf, n) != n) { ok = 0; break; }
+        total += n;
+        if (param && param->value) *param->value += n;
+        if (param && param->SetProgress) param->SetProgress(param->value ? *param->value : 0, param->max);
+        if (param && param->cancelHandler && param->cancelHandler()) { result = 0; ok = 0; break; }
+      }
+      if (archive_entry_size(entry) < 0 || total != (uint64_t)archive_entry_size(entry)) ok = 0;
+      if (sceIoClose(fd) < 0) ok = 0;
+      if (!ok) { sceIoRemove(path); break; }
+    }
+    if (param && param->SetProgress) param->SetProgress(param->value ? *param->value : 0, param->max);
+  }
+done:
+  free(buf);
+  if (archive_read_free(ar) != ARCHIVE_OK && result > 0) result = -1;
+  return result;
+}
+
 int extractArchiveFile(const char *src_path, const char *dst_path, FileProcessParam *param) {
   SceUID fdsrc = archiveFileOpen(src_path, SCE_O_RDONLY, 0);
   if (fdsrc < 0)
@@ -635,11 +715,12 @@ int extractArchiveFile(const char *src_path, const char *dst_path, FileProcessPa
 
   SceUID fddst = sceIoOpen(dst_path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
   if (fddst < 0) {
-    psarcFileClose(fdsrc);
+    archiveFileClose(fdsrc);
     return fddst;
   }
 
   void *buf = memalign(4096, TRANSFER_SIZE);
+  if (!buf) { sceIoClose(fddst); archiveFileClose(fdsrc); sceIoRemove(dst_path); return VITASHELL_ERROR_INTERNAL; }
 
   while (1) {
     int read = archiveFileRead(fdsrc, buf, TRANSFER_SIZE);
@@ -658,7 +739,7 @@ int extractArchiveFile(const char *src_path, const char *dst_path, FileProcessPa
     if (read == 0)
       break;
 
-    int written = sceIoWrite(fddst, buf, read);
+    int written = writeAll(fddst, buf, read);
 
     if (written < 0) {
       free(buf);

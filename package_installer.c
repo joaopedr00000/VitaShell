@@ -310,9 +310,8 @@ int installPackage(const char *file) {
   addEndSlash(src_path);
 
   // Extract process
-  res = extractArchivePath(src_path, PACKAGE_DIR "/", NULL);
-  if (res < 0)
-    return res;
+  res = extractVpkSequential(file, PACKAGE_DIR, NULL);
+  if (res <= 0) { archiveClose(); removePath(PACKAGE_DIR, NULL); return res < 0 ? res : -1; }
 
   // Close archive
   res = archiveClose();
@@ -486,7 +485,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
     param.SetProgress = SetProgress;
     param.cancelHandler = cancelHandler;
 
-    res = extractArchivePath(src_path, PACKAGE_DIR "/", &param);
+    res = extractVpkSequential(args->file, PACKAGE_DIR, &param);
     if (res <= 0) {
       closeWaitDialog();
       setDialogStep(DIALOG_STEP_CANCELED);

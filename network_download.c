@@ -59,6 +59,7 @@ int getDownloadFileSize(const char *src, uint64_t *size) {
   if (res < 0)
     goto ERROR_EXIT;
 
+  if (statusCode != 200) { res = -1; goto ERROR_EXIT; }
   if (statusCode == 200) {
     res = sceHttpGetResponseContentLength(reqId, size);
   }
@@ -181,7 +182,7 @@ int downloadFile(const char *src, const char *dst, FileProcessParam *param) {
       if (read == 0)
         break;
 
-      int written = sceIoWrite(fd, buf, read);
+      int written = writeAll(fd, buf, read);
       
       if (written < 0) {
         res = written;
