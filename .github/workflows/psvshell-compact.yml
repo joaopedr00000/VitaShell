@@ -1,0 +1,42 @@
+name: PSVshell compact HUD
+on:
+  push:
+    branches: [experimental/psvshell-compact-osd]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch original PSVshell source
+        run: |
+          git clone https://github.com/Electry/PSVshell.git upstream
+          git -C upstream checkout 9a47b0eb22c60bdbddd8c7b5c9f1218c7e8a3037
+          python3 tools/psvshell-compact/patch.py upstream
+      - name: Compile original PSVshell module
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace/upstream vitasdk/vitasdk:2026.08 sh -ec '
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            cmake --build build --parallel 2
+            test -s build/PSVshell.skprx
+          '
+      - name: Validate and stage replacement
+        run: |
+          mkdir -p dist
+          cp upstream/build/PSVshell.skprx dist/PSVshell.skprx
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("dist/PSVshell.skprx")
+          assert p.stat().st_size > 4096
+          assert p.read_bytes()[:4] == b"SCE\0"
+          PY
+          cd dist
+          sha256sum PSVshell.skprx > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PSVshell-compact-osd
+          path: dist/
+          if-no-files-found: error
