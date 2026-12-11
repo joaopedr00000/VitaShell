@@ -24,6 +24,7 @@
 #include "refresh.h"
 #include "makezip.h"
 #include "package_installer.h"
+#include "install_jobs.h"
 #include "network_update.h"
 #include "network_download.h"
 #include "context_menu.h"
@@ -1236,6 +1237,7 @@ int main(int argc, const char *argv[]) {
 
   // Init VitaShell
   initVitaShell();
+  installJobsInit();
 
   // No custom config, in case they are damaged or unuseable
   readPad();
@@ -1262,6 +1264,7 @@ int main(int argc, const char *argv[]) {
   browserMain();
 
   // Finish VitaShell
+  installJobsShutdown();
   finishVitaShell();
   
   return 0;

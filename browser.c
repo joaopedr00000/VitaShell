@@ -24,6 +24,7 @@
 #include "refresh.h"
 #include "makezip.h"
 #include "package_installer.h"
+#include "install_jobs.h"
 #include "context_menu.h"
 #include "archive.h"
 #include "photo.h"
@@ -482,17 +483,19 @@ int shortCuts() {
 static int fileBrowserMenuCtrl() {
   int refresh = 0;
 
+  if (installJobsCtrl()) return 0;
+  int installing = installJobsActive();
   // Short cuts combo
-  if (current_pad[PAD_LEFT])
+  if (!installing && current_pad[PAD_LEFT])
     return shortCuts();
 
   // Settings menu
-  if (pressed_pad[PAD_START]) {
+  if (!installing && pressed_pad[PAD_START]) {
     openSettingsMenu();
   }
 
   // SELECT button
-  if (pressed_pad[PAD_SELECT]) {
+  if (!installing && pressed_pad[PAD_SELECT]) {
     if (vitashell_config.select_button == SELECT_BUTTON_MODE_USB &&
         sceKernelGetModel() == SCE_KERNEL_MODEL_VITA) {
       if (isSafeMode()) {
@@ -587,7 +590,7 @@ static int fileBrowserMenuCtrl() {
   }
 
   // Context menu trigger
-  if (pressed_pad[PAD_TRIANGLE]) {
+  if (!installing && pressed_pad[PAD_TRIANGLE]) {
     if (getContextMenuMode() == CONTEXT_MENU_CLOSED) {
       if (dir_level > 0) {
         setContextMenu(&context_menu_main);
@@ -634,6 +637,7 @@ static int fileBrowserMenuCtrl() {
     // Handle file, symlink or folder
     FileListEntry *file_entry = fileListGetNthEntry(&file_list, base_pos + rel_pos);
     if (file_entry) {
+      if (installing && (file_entry->is_symlink || (!file_entry->is_folder && file_entry->type != FILE_TYPE_VPK))) return 0;
       if (file_entry->is_symlink) {
         fileBrowserHandleSymlink(file_entry);
       } else if (file_entry->is_folder) {
@@ -808,6 +812,7 @@ int browserMain() {
 
   while (1) {
     readPad();
+    installJobsPump();
 
     int refresh = REFRESH_MODE_NONE;
 
@@ -1026,6 +1031,7 @@ int browserMain() {
     drawContextMenu();
     drawAdhocDialog();
     drawPropertyDialog();
+    if (getDialogStep() == DIALOG_STEP_NONE) installJobsDraw();
 
     // End drawing
     endDrawing();

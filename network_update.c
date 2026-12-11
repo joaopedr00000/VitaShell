@@ -26,6 +26,7 @@
 #include "message_dialog.h"
 #include "language.h"
 #include "utils.h"
+#include "install_jobs.h"
 
 #define BASE_ADDRESS "https://raw.githubusercontent.com/TheOfficialFloW/VitaShell/master/release"
 #define VERSION_URL "/version.bin"
@@ -50,7 +51,7 @@ int network_update_thread(SceSize args, void *argp) {
     sceIoRemove(VITASHELL_VERSION_FILE);
 
     // Only show update question if no dialog is running
-    if (getDialogStep() == DIALOG_STEP_NONE) {
+    if (getDialogStep() == DIALOG_STEP_NONE && !installJobsActive()) {
       // New update available
       if (version > VITASHELL_VERSION) {
         int major = (version >> 0x18) & 0xFF;

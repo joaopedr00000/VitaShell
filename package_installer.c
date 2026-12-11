@@ -26,6 +26,7 @@
 #include "utils.h"
 #include "sfo.h"
 #include "sha1.h"
+#include "install_jobs.h"
 
 INCLUDE_EXTERN_RESOURCE(head_bin);
 
@@ -105,23 +106,14 @@ int promoteApp(const char *path) {
   if (res < 0)
     return res;
 
-  res = scePromoterUtilityPromotePkgWithRif(path, 1);
-  if (res < 0)
-    return res;
-
-  res = scePromoterUtilityExit();
-  if (res < 0)
-    return res;
-
-  res = sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
-  if (res < 0)
-    return res;
-
-  res = unloadScePaf();
-  if (res < 0)
-    return res;
-
-  return res;
+  int promote = scePromoterUtilityPromotePkgWithRif(path, 1);
+  int exit_res = scePromoterUtilityExit();
+  int unload_res = sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
+  int paf_res = unloadScePaf();
+  if (promote < 0) return promote;
+  if (exit_res < 0) return exit_res;
+  if (unload_res < 0) return unload_res;
+  return paf_res;
 }
 
 int deleteApp(const char *titleid) {
@@ -220,7 +212,35 @@ static void fpkg_hmac(const uint8_t *data, unsigned int len, uint8_t hmac[16]) {
   memcpy(hmac, sha1, 16);
 }
 
-int makeHeadBin() {
+int validPackageTitleId(const char *id) {
+  if (strlen(id) != 9) return 0;
+  for (int i = 0; i < 9; ++i) if (!((id[i] >= 'A' && id[i] <= 'Z') || (id[i] >= '0' && id[i] <= '9'))) return 0;
+  return 1;
+}
+int validPackageSfo(const void *buffer, int size) {
+  if (!buffer || size < (int)sizeof(SfoHeader)) return 0;
+  const SfoHeader *h = buffer;
+  if (h->magic != SFO_MAGIC || h->keyofs > (uint32_t)size || h->valofs > (uint32_t)size ||
+      h->keyofs > h->valofs || h->keyofs < sizeof(*h) ||
+      h->count > (h->keyofs - sizeof(*h)) / sizeof(SfoEntry)) return 0;
+  const SfoEntry *e = (const void *)(h + 1);
+  for (uint32_t i = 0; i < h->count; ++i) {
+    if (e[i].nameofs >= h->valofs - h->keyofs ||
+        e[i].dataofs > (uint32_t)size - h->valofs ||
+        e[i].valsize > (uint32_t)size - h->valofs - e[i].dataofs ||
+        e[i].totalsize < e[i].valsize ||
+        !memchr((const char *)buffer + h->keyofs + e[i].nameofs, 0, h->valofs - h->keyofs - e[i].nameofs)) return 0;
+    const char *key = (const char *)buffer + h->keyofs + e[i].nameofs;
+    if ((!strcmp(key, "TITLE_ID") || !strcmp(key, "CONTENT_ID")) &&
+        (!e[i].valsize || !memchr((const char *)buffer + h->valofs + e[i].dataofs, 0, e[i].valsize))) return 0;
+  }
+  return 1;
+}
+int makeHeadBinAt(const char *root) {
+  char head_path[MAX_PATH_LENGTH], sfo_path[MAX_PATH_LENGTH], pkg_path[MAX_PATH_LENGTH];
+  if (snprintf(head_path, sizeof(head_path), "%s/sce_sys/package/head.bin", root) >= sizeof(head_path) ||
+      snprintf(sfo_path, sizeof(sfo_path), "%s/sce_sys/param.sfo", root) >= sizeof(sfo_path) ||
+      snprintf(pkg_path, sizeof(pkg_path), "%s/sce_sys/package", root) >= sizeof(pkg_path)) return -1;
   uint8_t hmac[16];
   uint32_t off;
   uint32_t len;
@@ -229,14 +249,13 @@ int makeHeadBin() {
   SceIoStat stat;
   memset(&stat, 0, sizeof(SceIoStat));
 
-  if (checkFileExist(HEAD_BIN))
-    return 0;
-
   // Read param.sfo
   void *sfo_buffer = NULL;
-  int res = allocateReadFile(PACKAGE_DIR "/sce_sys/param.sfo", &sfo_buffer);
-  if (res < 0)
-    return res;
+  int size = getFileSize(sfo_path);
+  if (size < (int)sizeof(SfoHeader) || size > 65536) return -1;
+  int res = allocateReadFile(sfo_path, &sfo_buffer);
+  if (res != size) { free(sfo_buffer); return res < 0 ? res : -1; }
+  if (!validPackageSfo(sfo_buffer, size)) { free(sfo_buffer); return -1; }
 
   // Get title id
   char titleid[12];
@@ -244,8 +263,7 @@ int makeHeadBin() {
   getSfoString(sfo_buffer, "TITLE_ID", titleid, sizeof(titleid));
 
   // Enforce TITLE_ID format
-  if ((strlen(titleid) != 9) || (strncmp(titleid, strupr(titleid), 9) != 0))
-    return VITASHELL_ERROR_INVALID_TITLEID;
+  if (!validPackageTitleId(titleid)) { free(sfo_buffer); return VITASHELL_ERROR_INVALID_TITLEID; }
 
   // Get content id
   char contentid[48];
@@ -256,7 +274,9 @@ int makeHeadBin() {
   free(sfo_buffer);
 
   // Allocate head.bin buffer
+  if (checkFileExist(head_path)) return 0;
   uint8_t *head_bin = malloc((int)&_binary_resources_head_bin_size);
+  if (!head_bin) return VITASHELL_ERROR_NO_MEMORY;
   memcpy(head_bin, (void *)&_binary_resources_head_bin_start, (int)&_binary_resources_head_bin_size);
 
   // Write full title id
@@ -282,15 +302,14 @@ int makeHeadBin() {
   memcpy(&head_bin[len], hmac, 16);
 
   // Make dir
-  sceIoMkdir(PACKAGE_DIR "/sce_sys/package", 0777);
-
-  // Write head.bin
-  WriteFile(HEAD_BIN, head_bin, (int)&_binary_resources_head_bin_size);
-
+  res = sceIoMkdir(pkg_path, 0777);
+  if (res < 0 && res != SCE_ERROR_ERRNO_EEXIST) { free(head_bin); return res; }
+  res = WriteFile(head_path, head_bin, (int)&_binary_resources_head_bin_size);
   free(head_bin);
-
-  return 0;
+  return res == (int)&_binary_resources_head_bin_size ? 0 : (res < 0 ? res : -1);
 }
+
+int makeHeadBin() { return makeHeadBinAt(PACKAGE_DIR); }
 
 int installPackage(const char *file) {
   int res;
@@ -334,6 +353,7 @@ int installPackage(const char *file) {
 int install_thread(SceSize args_size, InstallArguments *args) {
   int res;
   SceUID thid = -1;
+  int archive_opened = 0;
   char path[MAX_PATH_LENGTH];
   SceIoStat stat;
   int isFolder = 0;
@@ -356,6 +376,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
   }
 
   if (SCE_S_ISDIR(stat.st_mode)) {
+    if (installJobsActive()) { closeWaitDialog(); errorDialog(VITASHELL_ERROR_ALREADY_RUNNING); goto EXIT; }
     // Check for param.sfo
     snprintf(path, MAX_PATH_LENGTH, "%s/sce_sys/param.sfo", args->file);
     if (sceIoGetstat(path, &stat) < 0 || SCE_S_ISDIR(stat.st_mode)) {
@@ -418,6 +439,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
       goto EXIT;
     }
 
+    archive_opened = 1;
     // If you canceled at the time archiveOpen was working,
     // it would still open the full permission dialog instead of termiating.
     // So terminate now
@@ -435,8 +457,16 @@ int install_thread(SceSize args_size, InstallArguments *args) {
       goto EXIT;
     }
 
+    SceIoStat sfo_stat;
+    if (archiveFileGetstat(path, &sfo_stat) < 0 || sfo_stat.st_size < sizeof(SfoHeader) || sfo_stat.st_size > 65536) { closeWaitDialog(); errorDialog(-2); goto EXIT; }
+    int sfo_size = (int)sfo_stat.st_size;
+    void *sfo = malloc(sfo_size);
+    char titleid[12] = {0};
+    if (!sfo || ReadArchiveFile(path, sfo, sfo_size) != sfo_size || !validPackageSfo(sfo, sfo_size) || getSfoString(sfo, "TITLE_ID", titleid, sizeof(titleid)) < 0 || !validPackageTitleId(titleid)) { free(sfo); closeWaitDialog(); errorDialog(-2); goto EXIT; }
+    free(sfo);
     // Team molecule's request: Full permission access warning
     int unsafe = archiveCheckFilesForUnsafeFself(); // 0: Safe, 1: Unsafe, 2: Dangerous
+    if (unsafe < 0) { closeWaitDialog(); errorDialog(unsafe); goto EXIT; }
     if (!vitashell_config.disable_warning && unsafe) {
       closeWaitDialog();
 
@@ -467,7 +497,18 @@ int install_thread(SceSize args_size, InstallArguments *args) {
     // Get archive path info
     uint64_t size = 0;
     uint32_t folders = 0, files = 0;
-    getArchivePathInfo(src_path, &size, &folders, &files, NULL);
+    res = getArchivePathInfo(src_path, &size, &folders, &files, NULL);
+    if (res < 0) { closeWaitDialog(); errorDialog(res); goto EXIT; }
+    if (strcmp(titleid, VITASHELL_TITLEID) != 0) {
+      archiveClose(); archive_opened = 0;
+      res = installJobsEnqueue(args->file, titleid, size + (uint64_t)folders * DIRECTORY_SIZE);
+      closeWaitDialog();
+      if (res < 0) { errorDialog(res); goto EXIT; }
+      powerUnlock();
+      setDialogStep(DIALOG_STEP_INSTALLED);
+      return sceKernelExitDeleteThread(0);
+    }
+    if (installJobsActive()) { closeWaitDialog(); errorDialog(VITASHELL_ERROR_ALREADY_RUNNING); goto EXIT; }
 
     // Check memory card free space
     if (checkMemoryCardFreeSpace(PACKAGE_DIR, size))
@@ -495,6 +536,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
 
     // Close archive
     res = archiveClose();
+    archive_opened = 0;
     if (res < 0) {
       closeWaitDialog();
       errorDialog(res);
@@ -532,6 +574,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
   setDialogStep(DIALOG_STEP_INSTALLED);
 
 EXIT:
+  if (archive_opened) archiveClose();
   if (thid >= 0)
     sceKernelWaitThreadEnd(thid, NULL, NULL);
 

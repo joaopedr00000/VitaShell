@@ -35,6 +35,7 @@ static void *net_memory = NULL;
 static int net_init = -1;
 
 static int lock_power = 0;
+static SceKernelLwMutexWork power_mutex;
 
 float easeOut(float x0, float x1, float a, float b) {
   float dx = (x1 - x0);
@@ -127,7 +128,7 @@ int checkMemoryCardFreeSpace(const char *path, uint64_t size) {
 
 static int power_tick_thread(SceSize args, void *argp) {
   while (1) {
-    if (lock_power > 0) {
+    if (__atomic_load_n(&lock_power, __ATOMIC_ACQUIRE) > 0) {
       sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
     }
 
@@ -138,25 +139,24 @@ static int power_tick_thread(SceSize args, void *argp) {
 }
 
 void initPowerTickThread() {
+  sceKernelCreateLwMutex(&power_mutex, "power_mutex", 2, 0, NULL);
   SceUID thid = sceKernelCreateThread("power_tick_thread", power_tick_thread, 0x10000100, 0x40000, 0, 0, NULL);
   if (thid >= 0)
     sceKernelStartThread(thid, 0, NULL);
 }
 
 void powerLock() {
-  if (!lock_power)
-    sceShellUtilLock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);
-
-  lock_power++;
+  sceKernelLockLwMutex(&power_mutex, 1, NULL);
+  if (!lock_power) sceShellUtilLock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);
+  __atomic_add_fetch(&lock_power, 1, __ATOMIC_RELEASE);
+  sceKernelUnlockLwMutex(&power_mutex, 1);
 }
 
 void powerUnlock() {
-  if (lock_power)
+  sceKernelLockLwMutex(&power_mutex, 1, NULL);
+  if (lock_power > 0 && __atomic_sub_fetch(&lock_power, 1, __ATOMIC_RELEASE) == 0)
     sceShellUtilUnlock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);
-
-  lock_power--;
-  if (lock_power < 0)
-    lock_power = 0;
+  sceKernelUnlockLwMutex(&power_mutex, 1);
 }
 
 void readPad() {

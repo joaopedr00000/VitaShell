@@ -222,3 +222,12 @@ UPDATE_QUESTION                      = "VitaShell %s is now available.\\Do you w
 ARCHIVE_NAME                         = "Archive name"
 COMPRESSION_LEVEL                    = "Compression level (0-9)"
 ENTER_PASSWORD                       = "Enter password"
+
+JOBS_TITLE = "Installation manager"
+JOBS_BACKGROUND = "Square: Background  |  L+R: Manager"
+JOBS_QUEUED = "Queued"
+JOBS_REGISTERING = "Registering"
+JOBS_DONE = "Installed"
+JOBS_FAILED = "Failed"
+JOBS_CANCELED = "Canceled"
+JOBS_CANCEL_HINT = "Triangle: Cancel selected"

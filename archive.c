@@ -58,6 +58,7 @@ static int file_open(struct archive *a, void *client_data) {
     return ARCHIVE_FATAL;
   
   archive_data->buffer = memalign(4096, TRANSFER_SIZE);
+  if (!archive_data->buffer) { sceIoClose(archive_data->fd); archive_data->fd = -1; return ARCHIVE_FATAL; }
   archive_data->block_size = TRANSFER_SIZE;
   
   return ARCHIVE_OK;
@@ -120,8 +121,11 @@ static int file_switch(struct archive *a, void *client_data1, void *client_data2
 
 int append_archive(struct archive *a, const char *filename) {
   struct archive_data *archive_data = malloc(sizeof(struct archive_data));
+  if (!archive_data) return ARCHIVE_FATAL;
   if (archive_data) {
+    archive_data->fd = -1; archive_data->buffer = NULL;
     archive_data->filename = malloc(strlen(filename) + 1);
+    if (!archive_data->filename) { free(archive_data); return ARCHIVE_FATAL; }
     strcpy(archive_data->filename, filename);
     if (archive_read_append_callback_data(a, archive_data) != ARCHIVE_OK) {
       free(archive_data->filename);
@@ -639,8 +643,23 @@ static int vpkMakeDirectory(const char *path) {
   return res;
 }
 
+static struct archive *openVpkReader(const char *file) {
+  struct archive *ar = archive_read_new();
+  if (!ar) return NULL;
+  archive_read_support_filter_none(ar);
+  archive_read_support_format_zip(ar);
+  archive_read_set_open_callback(ar, file_open);
+  archive_read_set_read_callback(ar, file_read);
+  archive_read_set_skip_callback(ar, file_skip);
+  archive_read_set_seek_callback(ar, file_seek);
+  archive_read_set_close_callback(ar, file_close);
+  if (append_archive(ar, file) != ARCHIVE_OK || archive_read_open1(ar) != ARCHIVE_OK) {
+    archive_read_free(ar); return NULL;
+  }
+  return ar;
+}
 int extractVpkSequential(const char *file, const char *dst, FileProcessParam *param) {
-  struct archive *ar = open_archive(file);
+  struct archive *ar = openVpkReader(file);
   if (!ar) return -1;
   const int chunk = 512 * 1024;
   void *buf = memalign(4096, chunk);
@@ -953,6 +972,7 @@ int archiveClose() {
     return psarcClose();
   
   freeArchiveNodes(archive_root);
+  archive_root = NULL;
   return 0;
 }
 

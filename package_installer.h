@@ -34,6 +34,9 @@ int deleteApp(const char *titleid);
 int checkAppExist(const char *titleid);
 
 int makeHeadBin();
+int makeHeadBinAt(const char *root);
+int validPackageTitleId(const char *id);
+int validPackageSfo(const void *buffer, int size);
 
 int installPackage(const char *file);
 int install_thread(SceSize args_size, InstallArguments *args);
