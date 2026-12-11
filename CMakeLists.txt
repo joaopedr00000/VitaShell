@@ -27,7 +27,8 @@ add_subdirectory(modules/user)
 add_subdirectory(modules/patch)
 add_subdirectory(modules/usbdevice)
 
-include_directories(
+include_directories(BEFORE
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libftpvita
   modules/kernel
   modules/user
 )
@@ -87,6 +88,7 @@ add_resources(vitashell_res
 add_executable(VitaShell
   ${vitashell_res}
   main.c
+  third_party/libftpvita/ftpvita.c
   pfs.c
   main_context.c
   browser.c
@@ -157,7 +159,6 @@ add_dependencies(VitaShell usbdevice.skprx)
 
 target_link_libraries(VitaShell
   ${CMAKE_CURRENT_BINARY_DIR}/modules/user/libVitaShellUser_stub_weak.a
-  ftpvita
   vita2d
   vorbisfile
   vorbis

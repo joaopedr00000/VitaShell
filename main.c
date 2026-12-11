@@ -94,6 +94,63 @@ void drawScrollBar(int pos, int n) {
   }
 }
 
+/* Compact FTP rate HUD. Counters come from file data sockets, not Wi-Fi totals. */
+static unsigned int ftp_rate_rx_last, ftp_rate_tx_last;
+static uint64_t ftp_rate_tick;
+static double ftp_rate_rx, ftp_rate_tx;
+
+static void resetFtpRate(void) {
+  ftpvita_get_transfer_counters(&ftp_rate_rx_last, &ftp_rate_tx_last);
+  ftp_rate_tick = sceKernelGetProcessTimeWide();
+  ftp_rate_rx = ftp_rate_tx = 0;
+}
+
+static void formatFtpRate(char *out, size_t size, double bytes_per_sec) {
+  if (bytes_per_sec >= 1000000.0)
+    snprintf(out, size, "%.2f MB/s", bytes_per_sec / 1000000.0);
+  else
+    snprintf(out, size, "%.1f KB/s", bytes_per_sec / 1000.0);
+}
+
+static void drawFtpRate(float right) {
+  unsigned int rx, tx;
+  uint64_t now = sceKernelGetProcessTimeWide();
+  ftpvita_get_transfer_counters(&rx, &tx);
+  if (!ftp_rate_tick) resetFtpRate();
+  uint64_t elapsed = now - ftp_rate_tick;
+  if (elapsed >= 500000) {
+    ftp_rate_rx = (double)(unsigned int)(rx - ftp_rate_rx_last) * 1000000.0 / elapsed;
+    ftp_rate_tx = (double)(unsigned int)(tx - ftp_rate_tx_last) * 1000000.0 / elapsed;
+    ftp_rate_rx_last = rx;
+    ftp_rate_tx_last = tx;
+    ftp_rate_tick = now;
+  }
+  char down[24], up[24];
+  formatFtpRate(down, sizeof(down), ftp_rate_rx);
+  formatFtpRate(up, sizeof(up), ftp_rate_tx);
+  const float scale = 0.58f;
+  const float text_x = right - 6.0f;
+  float dw = vita2d_pgf_text_width(font, scale, down);
+  float uw = vita2d_pgf_text_width(font, scale, up);
+  float width = MAX(dw, uw) + 22.0f;
+  float left = text_x - width;
+  if (left < 230.0f) return; // never cover the shell title
+  float top = SHELL_MARGIN_Y - 2.0f;
+  vita2d_draw_rectangle(left, top, width + 6.0f, 27.0f, RGBA8(10, 15, 22, 185));
+  unsigned int green = RGBA8(114, 230, 140, 255);
+  unsigned int blue = RGBA8(99, 201, 255, 255);
+  // Draw arrows as geometry to avoid missing font glyphs.
+  float ax = left + 8.0f;
+  vita2d_draw_line(ax, top+2, ax, top+10, green);
+  vita2d_draw_line(ax-3, top+7, ax, top+10, green);
+  vita2d_draw_line(ax+3, top+7, ax, top+10, green);
+  vita2d_draw_line(ax, top+15, ax, top+23, blue);
+  vita2d_draw_line(ax-3, top+18, ax, top+15, blue);
+  vita2d_draw_line(ax+3, top+18, ax, top+15, blue);
+  vita2d_pgf_draw_text(font, text_x - dw, top + 11.0f, green, scale, down);
+  vita2d_pgf_draw_text(font, text_x - uw, top + 24.0f, blue, scale, up);
+}
+
 void drawShellInfo(const char *path) {
   // Title
   char version[8];
@@ -154,6 +211,7 @@ void drawShellInfo(const char *path) {
     vita2d_draw_texture(ftp_image, ftp_x, SHELL_MARGIN_Y + 3.0f);
     
     x = ftp_x - STATUS_BAR_SPACE_X;
+    drawFtpRate(x);
   }
 
   // TODO: make this more elegant
@@ -191,6 +249,7 @@ void drawShellInfo(const char *path) {
 }
 
 void initFtp() {
+  resetFtpRate();
   // Add all the current mountpoints to ftpvita
   int i;
   for (i = 0; i < getNumberOfDevices(); i++) {
