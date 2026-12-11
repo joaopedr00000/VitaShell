@@ -39,11 +39,11 @@ jobs:
               assert {"eboot.bin", "sce_sys/param.sfo"} <= set(z.namelist())
           PY
           mkdir -p dist
-          cp build/VitaShell.vpk dist/VitaShell-experimental.vpk
+          cp build/VitaShell.vpk dist/VitaShell-v2.03-experimental.vpk
           cd dist
-          sha256sum VitaShell-experimental.vpk > SHA256SUMS.txt
+          sha256sum VitaShell-v2.03-experimental.vpk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: VitaShell-experimental-${{ github.sha }}
+          name: VitaShell-v2.03-experimental-${{ github.sha }}
           path: dist/
           if-no-files-found: error
