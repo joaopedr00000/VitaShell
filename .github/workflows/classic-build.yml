@@ -1,0 +1,37 @@
+name: VitaShell Classic fast install
+on:
+  push:
+    branches: [experimental/classic-fast-install]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile original interface with fast installer
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 sh -ec '
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            cmake --build build --parallel 2
+            test -s build/VitaShell.vpk
+          '
+      - name: Validate VPK
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("build/VitaShell.vpk") as z:
+              assert z.testzip() is None
+              assert {"eboot.bin", "sce_sys/param.sfo"} <= set(z.namelist())
+          PY
+          mkdir -p dist
+          cp build/VitaShell.vpk dist/VitaShell-v2.03-Classic.vpk
+          cd dist
+          sha256sum VitaShell-v2.03-Classic.vpk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaShell-v2.03-Classic
+          path: dist/
+          if-no-files-found: error

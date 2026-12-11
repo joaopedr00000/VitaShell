@@ -14,11 +14,11 @@ project(VitaShell)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(VITA_APP_NAME "VitaShell")
 set(VITA_TITLEID  "VITASHELL")
-set(VITA_VERSION  "02.02")
+set(VITA_VERSION  "02.03")
 
 # Flags and includes
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O3 -std=gnu17 -Wno-unused-variable -Wno-unused-but-set-variable -Wno-format-truncation -fno-lto")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c+ + 11 -fno-rtti -fno-exceptions")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -fno-rtti -fno-exceptions")
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
 set(VITA_MAKE_FSELF_FLAGS "${VITA_MAKE_FSELF_FLAGS} -a 0x2808000000000000")
 
@@ -73,6 +73,23 @@ file(GLOB res_files RELATIVE
   resources/*.png
   resources/*.txt
   resources/*.bin
+  l10n/japanese.txt
+  l10n/french.txt
+  l10n/spanish.txt
+  l10n/german.txt
+  l10n/italian.txt
+  l10n/dutch.txt
+  l10n/portuguese.txt
+  l10n/russian.txt
+  l10n/korean.txt
+  l10n/chinese_t.txt
+  l10n/chinese_s.txt
+  l10n/swedish.txt
+  l10n/danish.txt
+  l10n/norwegian.txt
+  l10n/polish.txt
+  l10n/portuguese_br.txt
+  l10n/turkish.txt
 )
 
 # ugly hack

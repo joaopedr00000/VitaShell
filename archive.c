@@ -58,6 +58,7 @@ static int file_open(struct archive *a, void *client_data) {
     return ARCHIVE_FATAL;
   
   archive_data->buffer = memalign(4096, TRANSFER_SIZE);
+  if (!archive_data->buffer) { sceIoClose(archive_data->fd); archive_data->fd=-1; return ARCHIVE_FATAL; }
   archive_data->block_size = TRANSFER_SIZE;
   
   return ARCHIVE_OK;
@@ -120,8 +121,11 @@ static int file_switch(struct archive *a, void *client_data1, void *client_data2
 
 int append_archive(struct archive *a, const char *filename) {
   struct archive_data *archive_data = malloc(sizeof(struct archive_data));
+  if (!archive_data) return ARCHIVE_FATAL;
   if (archive_data) {
+    archive_data->fd=-1; archive_data->buffer=NULL;
     archive_data->filename = malloc(strlen(filename) + 1);
+    if (!archive_data->filename) { free(archive_data); return ARCHIVE_FATAL; }
     strcpy(archive_data->filename, filename);
     if (archive_read_append_callback_data(a, archive_data) != ARCHIVE_OK) {
       free(archive_data->filename);
@@ -628,6 +632,165 @@ int getArchivePathInfo(const char *path, uint64_t *size, uint32_t *folders,
   return 1;
 }
 
+/* Fast VPK extraction from the tested experimental branch. Single installer,
+ * one optional I/O writer, original modal progress/cancel behavior. */
+static int writeVpkAll(SceUID fd, const void *buf, int size) {
+  const unsigned char *p=buf;
+  int done=0;
+  while(done<size) {
+    int n=sceIoWrite(fd,p+done,size-done);
+    if(n<=0 || n>size-done) return n<0?n:-1;
+    done+=n;
+  }
+  return done;
+}
+
+static int vpkMakeDirectory(const char *path) {
+  int res = sceIoMkdir(path, 0777);
+  if (res == SCE_ERROR_ERRNO_EEXIST) {
+    SceIoStat st;
+    res = sceIoGetstat(path, &st);
+    if (res >= 0 && !SCE_S_ISDIR(st.st_mode)) return -1;
+  }
+  return res;
+}
+
+static struct archive *openVpkReader(const char *file) {
+  struct archive *ar = archive_read_new();
+  if (!ar) return NULL;
+  archive_read_support_filter_none(ar);
+  archive_read_support_format_zip(ar);
+  archive_read_set_open_callback(ar, file_open);
+  archive_read_set_read_callback(ar, file_read);
+  archive_read_set_skip_callback(ar, file_skip);
+  archive_read_set_seek_callback(ar, file_seek);
+  archive_read_set_close_callback(ar, file_close);
+  if (append_archive(ar, file) != ARCHIVE_OK || archive_read_open1(ar) != ARCHIVE_OK) {
+    archive_read_free(ar); return NULL;
+  }
+  return ar;
+}
+typedef struct {
+  SceUID ready, done, thread, fd;
+  const void *data;
+  int size, result;
+} VpkWriter;
+static int vpkWriterThread(SceSize argc, void *args) {
+  VpkWriter *w=*(VpkWriter **)args;
+  for(;;) {
+    sceKernelWaitSema(w->ready,1,NULL);
+    if(w->size==0) break;
+    w->result=writeVpkAll(w->fd,w->data,w->size);
+    sceKernelSignalSema(w->done,1);
+  }
+  return 0;
+}
+static int vpkWriterStart(VpkWriter *w) {
+  w->ready=w->done=w->thread=-1;
+  w->ready=sceKernelCreateSema("vpk_write_ready",0,0,1,NULL);
+  w->done=sceKernelCreateSema("vpk_write_done",0,1,1,NULL);
+  if(w->ready<0||w->done<0) goto fail;
+  w->thread=sceKernelCreateThread("vpk_writer",vpkWriterThread,0x70,0x10000,0,0,NULL);
+  if(w->thread<0 || sceKernelStartThread(w->thread,sizeof(w),&w)<0) goto fail;
+  return 1;
+fail:
+  if(w->thread>=0) sceKernelDeleteThread(w->thread);
+  if(w->ready>=0) sceKernelDeleteSema(w->ready);
+  if(w->done>=0) sceKernelDeleteSema(w->done);
+  w->thread=-1; return 0;
+}
+static int vpkWriterDrain(VpkWriter *w) {
+  sceKernelWaitSema(w->done,1,NULL);
+  int r=w->result;
+  sceKernelSignalSema(w->done,1);
+  return r;
+}
+static void vpkWriterStop(VpkWriter *w) {
+  if(w->thread<0) return;
+  vpkWriterDrain(w);
+  w->size=0; sceKernelSignalSema(w->ready,1);
+  sceKernelWaitThreadEnd(w->thread,NULL,NULL); sceKernelDeleteThread(w->thread);
+  sceKernelDeleteSema(w->ready); sceKernelDeleteSema(w->done);
+}
+int extractVpkSequential(const char *file, const char *dst, FileProcessParam *param) {
+  struct archive *ar = openVpkReader(file);
+  if (!ar) return -1;
+  const int chunk = 512 * 1024;
+  void *buf = memalign(4096, chunk), *other=memalign(4096,chunk);
+  VpkWriter writer={0}; writer.thread=-1;
+  int async=buf&&other&&vpkWriterStart(&writer);
+  int result = -1;
+  if (!buf || vpkMakeDirectory(dst) < 0) goto done;
+  for (;;) {
+    struct archive_entry *entry;
+    if (param && param->cancelHandler && param->cancelHandler()) { result = 0; break; }
+    int status = archive_read_next_header(ar, &entry);
+    if (status == ARCHIVE_EOF) { result = 1; break; }
+    if (status != ARCHIVE_OK) break;
+    const char *name = archive_entry_pathname(entry);
+    if (!name) break;
+    while (name[0] == '.' && name[1] == '/') name += 2;
+    if (!*name && archive_entry_filetype(entry) == AE_IFDIR) continue;
+    if (!*name || *name == '/' || strchr(name, '\\') || strchr(name, ':')) break;
+    if (archive_entry_symlink(entry) || archive_entry_hardlink(entry)) break;
+    int kind = archive_entry_filetype(entry);
+    if (kind != AE_IFREG && kind != AE_IFDIR) break;
+    char path[MAX_PATH_LENGTH];
+    int count = snprintf(path, sizeof(path), "%s/%s", dst, name);
+    if (count < 0 || count >= sizeof(path)) break;
+    size_t len = strlen(path);
+    if (len && path[len-1] == '/') path[--len] = '\0';
+    char *part = path + strlen(dst) + 1;
+    int bad = 0;
+    for (char *p = part;; ++p) {
+      if (*p == '/' || *p == '\0') {
+        size_t n = p - part;
+        if (!n || (n == 1 && part[0] == '.') || (n == 2 && part[0] == '.' && part[1] == '.')) { bad = 1; break; }
+        if (!*p) break;
+        *p = '\0'; int r = vpkMakeDirectory(path); *p = '/';
+        if (r < 0) { bad = 1; break; }
+        part = p + 1;
+      }
+    }
+    if (bad) break;
+    if (kind == AE_IFDIR) {
+      if (vpkMakeDirectory(path) < 0) break;
+      if (param && param->value) *param->value += DIRECTORY_SIZE;
+    } else {
+      SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_EXCL, 0777);
+      if (fd < 0) { result = fd; break; }
+      int ok = 1;
+      uint64_t total = 0;
+      for (;;) {
+        int n = archive_read_data(ar, buf, chunk);
+        if (n < 0) { ok = 0; break; }
+        if (!n) break;
+        if(async) {
+          sceKernelWaitSema(writer.done,1,NULL);
+          if(writer.result<0) {sceKernelSignalSema(writer.done,1);ok=0;break;}
+          writer.fd=fd;writer.data=buf;writer.size=n;
+          sceKernelSignalSema(writer.ready,1);
+          void *tmp=buf;buf=other;other=tmp;
+        } else if (writeVpkAll(fd, buf, n) != n) { ok = 0; break; }
+        total += n;
+        if (param && param->value) *param->value += n;
+        if (param && param->SetProgress) param->SetProgress(param->value ? *param->value : 0, param->max);
+        if (param && param->cancelHandler && param->cancelHandler()) { result = 0; ok = 0; break; }
+      }
+      if(async && vpkWriterDrain(&writer)<0) ok=0;
+      if (archive_entry_size(entry) < 0 || total != (uint64_t)archive_entry_size(entry)) ok = 0;
+      if (sceIoClose(fd) < 0) ok = 0;
+      if (!ok) { sceIoRemove(path); break; }
+    }
+    if (param && param->SetProgress) param->SetProgress(param->value ? *param->value : 0, param->max);
+  }
+done:
+  vpkWriterStop(&writer);
+  free(other); free(buf);
+  if (archive_read_free(ar) != ARCHIVE_OK && result > 0) result = -1;
+  return result;
+}
+
 int extractArchiveFile(const char *src_path, const char *dst_path, FileProcessParam *param) {
   SceUID fdsrc = archiveFileOpen(src_path, SCE_O_RDONLY, 0);
   if (fdsrc < 0)
@@ -872,6 +1035,7 @@ int archiveClose() {
     return psarcClose();
   
   freeArchiveNodes(archive_root);
+  archive_root=NULL;
   return 0;
 }
 

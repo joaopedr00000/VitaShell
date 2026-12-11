@@ -22,6 +22,44 @@
 
 INCLUDE_EXTERN_RESOURCE(english_us_txt);
 
+extern unsigned char _binary_l10n_japanese_txt_start, _binary_l10n_japanese_txt_size;
+extern unsigned char _binary_l10n_french_txt_start, _binary_l10n_french_txt_size;
+extern unsigned char _binary_l10n_spanish_txt_start, _binary_l10n_spanish_txt_size;
+extern unsigned char _binary_l10n_german_txt_start, _binary_l10n_german_txt_size;
+extern unsigned char _binary_l10n_italian_txt_start, _binary_l10n_italian_txt_size;
+extern unsigned char _binary_l10n_dutch_txt_start, _binary_l10n_dutch_txt_size;
+extern unsigned char _binary_l10n_portuguese_txt_start, _binary_l10n_portuguese_txt_size;
+extern unsigned char _binary_l10n_russian_txt_start, _binary_l10n_russian_txt_size;
+extern unsigned char _binary_l10n_korean_txt_start, _binary_l10n_korean_txt_size;
+extern unsigned char _binary_l10n_chinese_t_txt_start, _binary_l10n_chinese_t_txt_size;
+extern unsigned char _binary_l10n_chinese_s_txt_start, _binary_l10n_chinese_s_txt_size;
+extern unsigned char _binary_l10n_swedish_txt_start, _binary_l10n_swedish_txt_size;
+extern unsigned char _binary_l10n_danish_txt_start, _binary_l10n_danish_txt_size;
+extern unsigned char _binary_l10n_norwegian_txt_start, _binary_l10n_norwegian_txt_size;
+extern unsigned char _binary_l10n_polish_txt_start, _binary_l10n_polish_txt_size;
+extern unsigned char _binary_l10n_portuguese_br_txt_start, _binary_l10n_portuguese_br_txt_size;
+extern unsigned char _binary_l10n_turkish_txt_start, _binary_l10n_turkish_txt_size;
+
+static const struct { const char *name; unsigned char *data; unsigned char *size; } bundled_languages[] = {
+  { "japanese", &_binary_l10n_japanese_txt_start, &_binary_l10n_japanese_txt_size },
+  { "french", &_binary_l10n_french_txt_start, &_binary_l10n_french_txt_size },
+  { "spanish", &_binary_l10n_spanish_txt_start, &_binary_l10n_spanish_txt_size },
+  { "german", &_binary_l10n_german_txt_start, &_binary_l10n_german_txt_size },
+  { "italian", &_binary_l10n_italian_txt_start, &_binary_l10n_italian_txt_size },
+  { "dutch", &_binary_l10n_dutch_txt_start, &_binary_l10n_dutch_txt_size },
+  { "portuguese", &_binary_l10n_portuguese_txt_start, &_binary_l10n_portuguese_txt_size },
+  { "russian", &_binary_l10n_russian_txt_start, &_binary_l10n_russian_txt_size },
+  { "korean", &_binary_l10n_korean_txt_start, &_binary_l10n_korean_txt_size },
+  { "chinese_t", &_binary_l10n_chinese_t_txt_start, &_binary_l10n_chinese_t_txt_size },
+  { "chinese_s", &_binary_l10n_chinese_s_txt_start, &_binary_l10n_chinese_s_txt_size },
+  { "swedish", &_binary_l10n_swedish_txt_start, &_binary_l10n_swedish_txt_size },
+  { "danish", &_binary_l10n_danish_txt_start, &_binary_l10n_danish_txt_size },
+  { "norwegian", &_binary_l10n_norwegian_txt_start, &_binary_l10n_norwegian_txt_size },
+  { "polish", &_binary_l10n_polish_txt_start, &_binary_l10n_polish_txt_size },
+  { "portuguese_br", &_binary_l10n_portuguese_br_txt_start, &_binary_l10n_portuguese_br_txt_size },
+  { "turkish", &_binary_l10n_turkish_txt_start, &_binary_l10n_turkish_txt_size },
+};
+
 static char *lang[] = {
   "japanese",
   "english_us",
@@ -287,6 +325,18 @@ void loadLanguage(int id) {
   // Load default config file
   readConfigBuffer(&_binary_resources_english_us_txt_start, (int)&_binary_resources_english_us_txt_size,
                    language_entries, sizeof(language_entries) / sizeof(ConfigEntry));
+
+  // System language automatically selects the bundled community translation.
+  // Missing entries retain the English defaults; external user overrides still work.
+  if (id >= 0 && id < (sizeof(lang) / sizeof(char *))) {
+    for (unsigned i = 0; i < sizeof(bundled_languages)/sizeof(bundled_languages[0]); ++i) {
+      if (!strcmp(lang[id], bundled_languages[i].name)) {
+        readConfigBuffer(bundled_languages[i].data, (int)bundled_languages[i].size,
+                         language_entries, sizeof(language_entries) / sizeof(ConfigEntry));
+        break;
+      }
+    }
+  }
 
   // Load custom config file
   if (use_custom_config) {

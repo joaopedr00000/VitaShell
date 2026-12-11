@@ -304,15 +304,13 @@ int installPackage(const char *file) {
   if (res < 0)
     return res;
 
-  // Src path
-  char src_path[MAX_PATH_LENGTH];
-  strcpy(src_path, file);
-  addEndSlash(src_path);
-
-  // Extract process
-  res = extractArchivePath(src_path, PACKAGE_DIR "/", NULL);
-  if (res < 0)
-    return res;
+  // Extract sequentially without reopening the archive for each file.
+  res = extractVpkSequential(file, PACKAGE_DIR, NULL);
+  if (res <= 0) {
+    archiveClose();
+    removePath(PACKAGE_DIR, NULL);
+    return res < 0 ? res : -1;
+  }
 
   // Close archive
   res = archiveClose();
@@ -338,6 +336,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
   char path[MAX_PATH_LENGTH];
   SceIoStat stat;
   int isFolder = 0;
+  int archive_opened = 0;
 
   // Lock power timers
   powerLock();
@@ -419,6 +418,8 @@ int install_thread(SceSize args_size, InstallArguments *args) {
       goto EXIT;
     }
 
+    archive_opened = 1;
+
     // If you canceled at the time archiveOpen was working,
     // it would still open the full permission dialog instead of termiating.
     // So terminate now
@@ -486,7 +487,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
     param.SetProgress = SetProgress;
     param.cancelHandler = cancelHandler;
 
-    res = extractArchivePath(src_path, PACKAGE_DIR "/", &param);
+    res = extractVpkSequential(args->file, PACKAGE_DIR, &param);
     if (res <= 0) {
       closeWaitDialog();
       setDialogStep(DIALOG_STEP_CANCELED);
@@ -496,6 +497,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
 
     // Close archive
     res = archiveClose();
+    archive_opened = 0;
     if (res < 0) {
       closeWaitDialog();
       errorDialog(res);
@@ -533,6 +535,7 @@ int install_thread(SceSize args_size, InstallArguments *args) {
   setDialogStep(DIALOG_STEP_INSTALLED);
 
 EXIT:
+  if (archive_opened) archiveClose();
   if (thid >= 0)
     sceKernelWaitThreadEnd(thid, NULL, NULL);
 
