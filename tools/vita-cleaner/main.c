@@ -25,7 +25,7 @@ static unsigned count,plan_count,errors,skipped,aborted,cursor,filter,vcount,vis
 static uint64_t now,scanned,files,dirs;
 static const char *vols[]={"ux0:/","uma0:/","imc0:/","ur0:/"},*mounts[]={"ux0:","uma0:","imc0:","ur0:"};
 static uint64_t free_space[4],total_space[4];static int present[4];
-static const char *labels[]={"TODOS","DUMP","LOG","CACHE","PKG?"};
+static const char *labels[]={"TODOS","DUMP","LOG","CACHE","PKG?","ARQ","TEMP?"};
 static unsigned buttons(void){SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);return p.buttons;}
 static void clear(void){message_begin();}
 static void sleep_ms(int n){sceKernelDelayThread(n*1000);}
@@ -74,12 +74,12 @@ static void draw(void){
         rect(24,y,912,36,i==cursor?BLUE:PANEL);
         rect(35,y+9,18,18,e->selected?GREEN:LIGHT);
         if(e->selected)text(37,y+10,"X",1,2,BG,1);
-        linef(65,y+2,e->kind==TASK?AMBER:WHITE,"%s",labels[e->kind]);
-        human(size,sizeof(size),e->bytes);linef(800,y+2,WHITE,"%s",size);
-        text(142,y+12,e->path,1,2,WHITE,80);
+        linef(65,y+10,e->kind>=TASK?AMBER:WHITE,"%s",labels[e->kind]);
+        human(size,sizeof(size),e->bytes);linef(790,y+10,WHITE,"%s",size);
+        text(142,y+10,e->path,1,2,WHITE,77);
     }
     if(!vcount)text(48,200,"Nenhum item nesta categoria.",2,2,MUTED,40);
-    linef(24,471,AMBER,"PKG? apenas tarefas canceladas. Cache: selecao manual.");
+    linef(24,471,AMBER,"PKG? cancelados | ARQ instaladores | TEMP? revisar | cache manual.");
     footer("X marcar  |  [] logs/dumps  |  TRI limpar  |  L/R filtro  |  START analisar  |  O voltar");
     gui_present();
 }
@@ -95,15 +95,15 @@ static int cleaner_menu(void){
         if(k&SCE_CTRL_START){scan();continue;}
         if(k&SCE_CTRL_UP&&cursor)cursor--;
         if(k&SCE_CTRL_DOWN&&cursor+1<vcount)cursor++;
-        if(k&SCE_CTRL_LTRIGGER){filter=(filter+4)%5;cursor=0;index_list();}
-        if(k&SCE_CTRL_RTRIGGER){filter=(filter+1)%5;cursor=0;index_list();}
+        if(k&SCE_CTRL_LTRIGGER){filter=(filter+6)%7;cursor=0;index_list();}
+        if(k&SCE_CTRL_RTRIGGER){filter=(filter+1)%7;cursor=0;index_list();}
         if((k&SCE_CTRL_CROSS)&&vcount){Entry *e=&list[visible[cursor]];e->selected=!e->selected;}
         if(k&SCE_CTRL_SQUARE){int mark=0;for(unsigned i=0;i<count;i++)if((list[i].kind==LOG||list[i].kind==DUMP)&&!list[i].selected)mark=1;for(unsigned i=0;i<count;i++)if(list[i].kind==LOG||list[i].kind==DUMP)list[i].selected=mark;}
         if((k&SCE_CTRL_TRIANGLE)&&cleanup())return 0;
     }
 }
 static void home(unsigned choice){
-    storage();header("MANUTENCAO  01.02");
+    storage();header("MANUTENCAO  01.03");
     text(24,84,"Armazenamento",2,2,WHITE,28);
     for(unsigned i=0;i<4;i++){
         int x=24+i*230;rect(x,113,222,79,PANEL);
@@ -113,13 +113,13 @@ static void home(unsigned choice){
         if(present[i]&&total_space[i]&&free_space[i]<=total_space[i])
             rect(x+12,173,(int)(198.0*(total_space[i]-free_space[i])/total_space[i]),5,GREEN);
     }
-    card(24,212,448,80,"Limpar armazenamento","Dumps, logs, cache e PKG antigos",choice==0);
+    card(24,212,448,80,"Limpeza inteligente","Dumps, logs, caches e pacotes",choice==0);
     card(488,212,448,80,"Aplicativos","Desinstalar jogos e homebrews",choice==1);
     card(24,304,448,80,"Dados dos apps","Apagar dados por Title ID",choice==2);
-    card(488,304,448,80,"Possiveis orfaos","Revisar residuos de apps removidos",choice==3);
+    card(488,304,448,80,"Dados residuais","Orfaos e pastas sem identificacao",choice==3);
     SceKernelFreeMemorySizeInfo m={0};m.size=sizeof(m);
     if(sceKernelGetFreeMemorySize(&m)>=0)linef(24,414,MUTED,"Memoria disponivel ao app: RAM %d MiB | VRAM %d MiB",m.size_user/1048576,m.size_cdram/1048576);
-    linef(24,448,GREEN,"Sem rebuild da database. Confirme cada exclusao.");
+    linef(24,448,GREEN,"PROTECAO ATIVA   |   Sem rebuild da database   |   Revisao antes de apagar");
     footer("DIRECIONAL navegar   |   X abrir   |   O sair");
     gui_present();
 }

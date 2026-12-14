@@ -1,4 +1,4 @@
-# Cangaco Cleaner B003
+# Cangaco Cleaner B004
 
 Standalone native experimental app, Title ID CGCL00001. No VitaShell runtime modifications, database rebuild, kernel plugin, or global RAM purge. Read-only inventory of accessible ux0, uma0, imc0, ur0; protected OS mounts excluded. No automatic deletion; select and confirm L+R+X. Close other apps, cancel downloads via LiveArea/PKGj before cleaning.
 
@@ -19,3 +19,8 @@ Standalone native experimental app, Title ID CGCL00001. No VitaShell runtime mod
 
 ## B003 graphics
 Native graphical main menu with storage cards and progress bars, four navigation tiles, highlighted eight-row lists, colored category labels and confirmation panels. No vitaGL/vita2d dependency; two 2 MiB CDRAM buffers and SDK display API. Directional controls, X, Circle, L/R. No touch support in this build. Data deletion remains explicit; unknown custom folder names are not inferred. App manager filters start directly from each home tile. No physical or emulator validation yet.
+
+## B004 expanded review
+Research: Vita Developer Wiki Files on the PS Vita; blastrock/pkgj README Q&A; theheroGAC PSV Cleaner feature documentation. Added manual archive and trash/temp categories; expanded cache and diagnostic log rules, including documented project paths for GreenVita, VitaPlus, TwitchOnVita. No generic deletion of DB, licenses, appmeta, plugins or system volumes. Age defaults unchanged. Logs/dumps bulk marking remains explicit. Archives, trash/temp and caches require manual selection. Never clean while downloads/installations run.
+All direct child folders in data on accessible volumes are now considered, except protected names. Custom names matched against installed titles/IDs and advisory family aliases. Unknown names are shown in residual-data view as REVISAR, not proven orphans. Folder byte estimates capped at 8192 files; partial sizes indicated. Known families and exact IDs not found are only candidates, never auto-deleted. No complete mapping is possible; data may be shared or useful for reinstall. Backup and confirm. Native package uninstall remains separate.
+Refined dark-blue graphical theme with icons, accent bars and fixed list text alignment. No device validation. Sources: https://www.psdevwiki.com/vita/Files_on_the_PS_Vita ; https://github.com/blastrock/pkgj ; https://github.com/theheroGAC/PSV-Cleaner .

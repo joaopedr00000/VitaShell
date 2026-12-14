@@ -11,13 +11,13 @@
 #define H 544
 #define FB_BYTES (2*1024*1024)
 #define RGB(r,g,b) (0xff000000u|((unsigned)(b)<<16)|((unsigned)(g)<<8)|(unsigned)(r))
-#define BG RGB(15,23,32)
-#define PANEL RGB(26,39,52)
+#define BG RGB(11,19,29)
+#define PANEL RGB(24,38,52)
 #define LIGHT RGB(42,58,72)
 #define WHITE RGB(235,242,248)
 #define MUTED RGB(163,185,201)
 #define GREEN RGB(91,222,184)
-#define BLUE RGB(57,111,171)
+#define BLUE RGB(36,82,120)
 #define AMBER RGB(247,190,105)
 static SceUID block=-1;
 static uint32_t *base,*fb;
@@ -54,14 +54,24 @@ static void gui_end(void){
     // Do not free active scanout memory before process exit.
 }
 static void header(const char *section){
-    rect(0,0,W,H,BG);rect(0,0,W,66,PANEL);rect(0,65,W,2,GREEN);
-    text(24,18,"CANGACO CLEANER",2,2,WHITE,30);text(616,24,section,1,2,GREEN,40);
+    for(int y=0;y<H;y++)rect(0,y,W,1,RGB(10+y/80,19+y/65,31+y/48));
+    rect(0,0,W,66,PANEL);rect(0,64,W,2,GREEN);
+    rect(24,16,34,34,GREEN);rect(31,23,20,20,PANEL);rect(36,28,10,10,GREEN);
+    text(70,17,"CANGACO CLEANER",2,2,WHITE,30);
+    text(70,39,"UTILITARIO DE MANUTENCAO",1,1,MUTED,40);
+    text(616,24,section,1,2,GREEN,40);
 }
 static void footer(const char *s){rect(0,498,W,46,PANEL);text(24,513,s,1,2,MUTED,114);}
 static void card(int x,int y,int w,int h,const char *title,const char *detail,int focus){
-    rect(x,y,w,h,focus?BLUE:PANEL);rect(x,y,4,h,focus?GREEN:LIGHT);
-    text(x+18,y+13,title,2,2,WHITE,(w-30)/16);
-    text(x+18,y+40,detail,1,2,focus?WHITE:MUTED,(w-30)/8);
+    rect(x,y+3,w,h,BG);rect(x,y,w,h,focus?BLUE:PANEL);
+    rect(x,y,w,2,focus?GREEN:LIGHT);rect(x,y,4,h,focus?GREEN:LIGHT);
+    rect(x+15,y+17,38,38,focus?GREEN:LIGHT);
+    int cx=x+34,cy=y+36;
+    if(y<300&&x<300){rect(cx-9,cy-5,18,15,BG);rect(cx-12,cy-9,24,3,BG);rect(cx-4,cy-13,8,3,BG);}
+    else if(y<300){for(int j=0;j<2;j++)for(int i=0;i<2;i++)rect(cx-11+i*12,cy-11+j*12,9,9,BG);}
+    else {rect(cx-12,cy-6,24,15,BG);rect(cx-12,cy-10,10,5,BG);}
+    text(x+68,y+13,title,2,2,WHITE,(w-86)/16);
+    text(x+68,y+40,detail,1,2,focus?WHITE:MUTED,(w-86)/8);
 }
 static void message_begin(void){
     header("DETALHES");rect(24,86,912,394,PANEL);msg_x=44;msg_y=108;

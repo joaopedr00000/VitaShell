@@ -3,7 +3,7 @@
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
-enum { NONE,DUMP,LOG,CACHE,TASK };
+enum { NONE,DUMP,LOG,CACHE,TASK,ARCHIVE,REVIEW_TEMP };
 static int eq(const char *a,const char *b){return !strcasecmp(a,b);}
 static int prefix(const char *a,const char *b){return !strncasecmp(a,b,strlen(b));}
 static int suffix(const char *a,const char *b){size_t x=strlen(a),y=strlen(b);return x>=y&&!strcasecmp(a+x-y,b);}
@@ -24,9 +24,15 @@ static int classify(const char *p){
  int data=prefix(rel,"data/");
  if((data||!strchr(rel,'/'))&&(suffix(n,".psp2dmp")||suffix(n,".psp2dmp.tmp")||
  ((prefix(n,"psp2core")||prefix(n,"psp2crash")||prefix(n,"gpucrash"))&&(suffix(n,".dmp")||suffix(n,".dump")||suffix(n,".log")||suffix(n,".txt")))))return DUMP;
- if(data&&(suffix(n,".log")||suffix(n,".log.old")||suffix(n,".log.1")||suffix(n,".log.bak")))return LOG;
- if((data&&(component(rel,"cache")||component(rel,"caches")))||prefix(rel,"pkgj/covers/")||prefix(rel,"pkgj/cache/")){
-  if(suffix(n,".png")||suffix(n,".jpg")||suffix(n,".jpeg")||suffix(n,".webp")||suffix(n,".tmp")||suffix(n,".cache")||suffix(n,".part")||suffix(n,".html"))return CACHE;
+ if(data&&(suffix(n,".log")||suffix(n,".log.old")||suffix(n,".log.1")||suffix(n,".log.bak")||
+ (suffix(n,".txt")&&(eq(n,"log.txt")||eq(n,"log_prev.txt")||prefix(n,"boot-")||prefix(n,"session-")||prefix(n,"stream-")||prefix(n,"diagnostic-")||component(rel,"logs")||component(rel,"diagnostics")||component(rel,"diagnostics-sessions")))||
+ (suffix(n,".csv")&&(prefix(n,"lab")||prefix(n,"benchmark")||component(rel,"benchmarks")))))return LOG;
+ if(!component(rel,"cache")&&!component(rel,"caches")&&(data||!strchr(rel,'/')||prefix(rel,"download/")||prefix(rel,"downloads/")||prefix(rel,"vpk/")||prefix(rel,"temp/"))&&
+ (suffix(n,".vpk")||suffix(n,".pkg")||suffix(n,".zip")||suffix(n,".7z")||suffix(n,".rar")))return ARCHIVE;
+ if(prefix(rel,"SceIoTrash/"))return REVIEW_TEMP;
+ if(prefix(rel,"temp/")&&(suffix(n,".tmp")||suffix(n,".temp")||suffix(n,".part")||suffix(n,".log")||suffix(n,".psp2dmp")))return REVIEW_TEMP;
+ if((data&&(component(rel,"cache")||component(rel,"caches")||component(rel,"shadercache")||component(rel,"shader_cache")||component(rel,"thumbnails")||component(rel,"VitaPlus-Covers")||component(rel,"tmp")||component(rel,"temp")))||prefix(rel,"pkgj/covers/")||prefix(rel,"pkgj/cache/")||prefix(rel,"usagi-pkgj/cover/")||prefix(rel,"vdb_data/cache/")){
+  if(suffix(n,".png")||suffix(n,".jpg")||suffix(n,".jpeg")||suffix(n,".webp")||suffix(n,".tmp")||suffix(n,".cache")||suffix(n,".part")||suffix(n,".html")||suffix(n,".temp"))return CACHE;
  }
  return NONE;
 }

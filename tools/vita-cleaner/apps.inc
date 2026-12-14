@@ -5,11 +5,12 @@
 #include <psp2/appmgr.h>
 #include "apps_policy.h"
 #define APPS_MAX 2048
-typedef struct {char id[10],title[96],path[PATH];unsigned kind,status;} AppItem;
+typedef struct {char id[256],title[96],path[PATH];uint64_t bytes;unsigned kind,status;} AppItem;
 static AppItem *items;
 static unsigned ac,ai,af,avis[APPS_MAX],an,alim;
 enum { A_INSTALLED=1,A_DATA=2,A_ORPHAN=3,A_UNKNOWN=4 };
-static const char *app_labels[]={"","APP","DADOS","ORFAO?","INCERTO"};
+static const char *app_labels[]={"","APP","DADOS","ORFAO?","REVISAR"};
+static void data_walk(const char *p,unsigned depth,Snapshot *s,int save);
 static int paf_owned,prom_owned,prom_ready;
 static void promoter_close(void){
     if(prom_ready)scePromoterUtilityExit();
@@ -82,29 +83,37 @@ done:free(buf);if(!title[0])snprintf(title,cap,"%s",id);return valid;
 static void app_collect(const char *root,int data){
     SceUID fd=sceIoDopen(root);if(fd<0)return;
     SceIoDirent d;for(;;){memset(&d,0,sizeof(d));int rc=sceIoDread(fd,&d);if(rc<=0){if(rc<0)alim++;break;}
-        d.d_name[255]=0;if(protected_id(d.d_name)||!directory(&d.d_stat))continue;
+        d.d_name[255]=0;if(!directory(&d.d_stat)||(data?protected_data_name(d.d_name):!app_id(d.d_name)))continue;
         char p[PATH];if(!join(p,root,d.d_name))continue;
         if(ac>=APPS_MAX){alim++;break;}
         AppItem *a=&items[ac];memset(a,0,sizeof(*a));strcpy(a->id,d.d_name);strcpy(a->path,p);
         if(!data){if(!sfo_title(p,a->id,a->title,sizeof(a->title)))continue;a->kind=A_INSTALLED;}
         else {
             if(!data_id(p))continue;
-            int fs=installed_path(a->id);
-            int db=registered(a->id);
-            a->kind=fs==1||db?A_DATA:fs==0&&prom_ready?A_ORPHAN:A_UNKNOWN;
-            snprintf(a->title,sizeof(a->title),"%s",a->id);
+            int linked=0;
+            for(unsigned j=0;j<ac;j++)if(items[j].kind==A_INSTALLED&&name_matches(a->id,items[j].title,items[j].id)){linked=1;break;}
+            int exact=likely_id(a->id),fs=exact?installed_path(a->id):-1,db=exact&&registered(a->id);
+            a->kind=linked||fs==1||db?A_DATA:((exact&&fs==0&&prom_ready)||family(a->id))?A_ORPHAN:A_UNKNOWN;
+            snprintf(a->title,sizeof(a->title),"%.95s",a->id);
+            Snapshot measure={0,0,0,1};data_walk(p,0,&measure,0);a->bytes=measure.bytes;a->status=measure.ok;
+            if(!measure.ok)alim++;
+            if((ac%8)==0){clear();P("\n  Analisando pastas de dados...\n  %u encontradas\n  %.90s\n",ac,p);}
+
         }
         ac++;
     }sceIoDclose(fd);
 }
-static void app_index(void){an=0;for(unsigned i=0;i<ac;i++)if(!af||items[i].kind==af)avis[an++]=i;if(ai>=an)ai=an?an-1:0;}
+static int by_size(const void *x,const void *y){const AppItem *a=x,*b=y;if(a->kind!=b->kind)return (int)a->kind-(int)b->kind;if(a->bytes!=b->bytes)return a->bytes>b->bytes?-1:1;return strcasecmp(a->id,b->id);}
+static void app_index(void){an=0;for(unsigned i=0;i<ac;i++)if(!af||items[i].kind==af||(af==A_ORPHAN&&items[i].kind==A_UNKNOWN))avis[an++]=i;if(ai>=an)ai=an?an-1:0;}
 static void apps_scan(void){
     ac=ai=af=alim=0;
     clear();P("\n  Gerenciador: buscando aplicativos e pastas de dados...\n");
     int rc=promoter_open();
     app_collect("ux0:/app",0);
+    app_collect("uma0:/app",0);app_collect("imc0:/app",0);app_collect("ur0:/app",0);app_collect("gro0:/app",0);
     for(unsigned i=0;i<4;i++){char root[PATH];if(join(root,vols[i],"data"))app_collect(root,1);}
     if(rc>=0)promoter_close();
+    qsort(items,ac,sizeof(*items),by_size);
     app_index();
 }
 static int app_confirm(void){
@@ -158,7 +167,7 @@ static void data_delete(const AppItem *a){
     press();
 }
 static void uninstall_app(const AppItem *a){
-    if(a->kind!=A_INSTALLED||protected_id(a->id))return;
+    if(a->kind!=A_INSTALLED||protected_id(a->id)||!prefix(a->path,"ux0:/app/")){clear();P("App protegido ou fora de ux0.\n");press();return;}
     char title[96];if(!sfo_title(a->path,a->id,title,sizeof(title)))return;
     clear();P("\n  DESINSTALAR APLICATIVO\n\n  %s\n  %s\n\n  O servico do Vita pode remover saves, atualizacoes e DLC associados.\n  Faca backup do progresso. Feche o jogo antes de continuar.\n  Nenhum rebuild da database sera solicitado.\n",title,a->id);
     if(!app_confirm())return;
@@ -191,11 +200,12 @@ static void apps_menu(unsigned initial){
             AppItem *a=&items[avis[i]];int y=148+(int)(i-first)*39;
             rect(24,y,912,36,i==ai?BLUE:PANEL);
             linef(36,y+2,a->kind>=A_ORPHAN?AMBER:GREEN,"%s",app_labels[a->kind]);
-            linef(128,y+2,WHITE,"%s",a->id);
-            text(220,y+11,a->kind==A_INSTALLED?a->title:a->path,1,2,WHITE,87);
+            text(132,y+10,a->kind==A_INSTALLED?a->title:a->path,1,2,WHITE,77);
+            char sz[32];human(sz,sizeof(sz),a->bytes);
+            if(a->kind!=A_INSTALLED)linef(790,y+10,a->status?GREEN:AMBER,"%s%s",a->status?"":">=",sz);
         }
         if(!an)text(48,200,"Nenhum item nesta categoria.",2,2,MUTED,40);
-        linef(24,471,AMBER,"ORFAO? e apenas uma suspeita. Faca backup antes de apagar.");
+        linef(24,471,AMBER,"ORFAO? = suspeita | REVISAR = nome sem vinculo | Backup antes de apagar.");
         footer("X abrir acao  |  L/R filtro  |  UP/DOWN navegar  |  START atualizar  |  O voltar");
         gui_present();
         unsigned k=press();if(k&SCE_CTRL_CIRCLE)break;
