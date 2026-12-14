@@ -41,6 +41,6 @@ jobs:
           sha256sum PSVshell.skprx > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: PSVshell-1000ms-gpu-experimental
+          name: PSVshell-live-frametime
           path: dist/
           if-no-files-found: error
