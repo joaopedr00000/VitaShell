@@ -4,6 +4,7 @@ static SceUID ft_pid=-1;
 static unsigned ft_generation, ft_last;
 static bool ft_valid;
 static int compact_fps;
+static unsigned fps_sum,fps_count;
 static uint32_t cpu_snapshot=0xFFFFFFFFU;
 static unsigned cpu_mask_last;
 static bool cpu_baseline;
@@ -19,22 +20,20 @@ void psvs_perf_calc_fps(void) {
     unsigned gen=psvs_gui_generation();
     unsigned dt=now-ft_last;
     ft_last=now;
-    if(!ft_valid || ft_pid!=g_pid || ft_generation!=gen || dt>1000000) {
+    if(!ft_valid || ft_pid!=g_pid || ft_generation!=gen || dt>5000000) {
         ft_valid=true;ft_pid=g_pid;ft_generation=gen;
-        ft_head=ft_count=compact_ft=compact_fps=0;
+        ft_head=ft_count=compact_ft=compact_fps=fps_sum=fps_count=0;
         return;
     }
     if(!dt) return;
     compact_ft=dt;
     ft_history[ft_head]=dt;ft_head=(ft_head+1)%FT_HISTORY;
     if(ft_count<FT_HISTORY) ft_count++;
-    // Recalculate on every frame using the most recent ~250 ms, not fake
-    // 1 ms samples. Clock has microsecond units; preserve 1 ms and finer spikes.
-    unsigned n=0,sum=0;
-    while(n<ft_count && sum<250000) {
-        sum+=ft_history[(ft_head+FT_HISTORY-1-n)%FT_HISTORY];n++;
+    fps_sum+=dt;fps_count++;
+    if(fps_sum>=1000000U) {
+        compact_fps=(int)(((uint64_t)1000000U*fps_count+fps_sum/2)/fps_sum);
+        fps_sum=fps_count=0;
     }
-    compact_fps=sum?(int)((1000000U*n+sum/2)/sum):0;
 }
 int psvs_perf_get_fps(void) { return compact_fps; }
 int psvs_perf_get_load(int core) {
@@ -49,7 +48,7 @@ psvs_memory_t *psvs_perf_get_memusage(void) { return &g_perf_memusage; }
 void psvs_perf_poll_cpu(void) {
     unsigned now=ksceKernelGetProcessTimeLowCore();
     unsigned dt=now-g_perf_tick_last;
-    if(cpu_baseline && dt<500000) return;
+    if(cpu_baseline && dt<1000000) return;
     SceKernelSystemInfo info={0};
     info.size=sizeof(info);
     if(!SceThreadmgrForDriver_0x7E280B69 || SceThreadmgrForDriver_0x7E280B69(&info)<0) {
@@ -74,7 +73,7 @@ static SceUID mem_pid=-1;
 static unsigned mem_tick;
 void psvs_perf_poll_memory(void) {
     unsigned now=ksceKernelGetProcessTimeLowCore();
-    if(mem_pid==g_pid && now-mem_tick<500000) return;
+    if(mem_pid==g_pid && now-mem_tick<1000000) return;
     mem_pid=g_pid;mem_tick=now;
     uint32_t cas=(uint32_t)ksceKernelSysrootGetCurrentAddressSpaceCB();
     memset(&g_perf_memusage,0,sizeof(g_perf_memusage));

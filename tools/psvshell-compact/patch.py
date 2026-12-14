@@ -10,6 +10,7 @@ def replace(s,a,b):
     assert s.count(a)==1, f"Unexpected upstream source: {a[:100]}"
     return s.replace(a,b,1)
 s=read("src/main.c")
+s=replace(s,'#include "gui.h"','#include "gui.h"\n#include "gpu_activity.h"')
 s=replace(s,"bool ksceSblAimgrIsGenuineDolce();","int ksceSblAimgrIsGenuineDolce(void);")
 a=s.index("static void psvs_input_check(")
 b=s.index("int ksceDisplaySetFrameBufInternal_patched",a)
@@ -33,13 +34,20 @@ for i in range(1,9):
     assert n==1,i
 a=s.index("        bool fb_or_mode_changed")
 b=s.index("        ksceKernelDelayThread(50 * 1000);",a)
-s=s[:a]+"""        if (psvs_gui_get_mode() == PSVS_GUI_MODE_OSD)
-            psvs_perf_poll_cpu();
+s=s[:a]+"""        bool visible=psvs_gui_get_mode() == PSVS_GUI_MODE_OSD;
+        if (visible) psvs_perf_poll_cpu();
+        psvs_gpu_poll(visible);
 
 """+s[b:]
-# Only control polling uses 10 ms; CPU counter remains a 500 ms measurement.
+# Control and optional GPU sampling use 10 ms; metrics published every 1000 ms.
 s=replace(s,"        ksceKernelDelayThread(50 * 1000);","        ksceKernelDelayThread(10 * 1000);")
+s=replace(s,"    psvs_gui_init();","    psvs_gui_init();\n    psvs_gpu_init();")
 write("src/main.c",s)
+write("src/gpu_activity.c",(here/"gpu_activity.c").read_text())
+write("src/gpu_activity.h",(here/"gpu_activity.h").read_text())
+s=read("CMakeLists.txt")
+s=replace(s,"  src/perf.c","  src/perf.c\n  src/gpu_activity.c")
+write("CMakeLists.txt",s)
 write("src/gui.c",(here/"hud.c").read_text())
 write("src/gui.h",(here/"hud.h").read_text())
 s=read("src/perf.c")

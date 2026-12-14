@@ -29,6 +29,8 @@ jobs:
         run: |
           mkdir -p dist
           cp upstream/build/PSVshell.skprx dist/PSVshell.skprx
+          cp tools/psvshell-compact/GPU-PROF-LICENSE dist/GPU-PROF-LICENSE.txt
+          cp tools/psvshell-compact/README.md dist/README.md
           python3 - <<'PY'
           from pathlib import Path
           p=Path("dist/PSVshell.skprx")
@@ -39,6 +41,6 @@ jobs:
           sha256sum PSVshell.skprx > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: PSVshell-single-hud
+          name: PSVshell-1000ms-gpu-experimental
           path: dist/
           if-no-files-found: error

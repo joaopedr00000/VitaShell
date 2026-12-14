@@ -10,6 +10,8 @@
 #include "gui_font_ter-u14b.h"
 #include "perf.h"
 #include "oc.h"
+#include "gpu_activity.h"
+SceUInt32 ksceKernelGetProcessTimeLowCore(void);
 
 #define HUD_W 440
 #define HUD_H 154
@@ -23,6 +25,9 @@
 static unsigned mode, generation, last_buttons;
 static uint32_t pixels[HUD_H][HUD_W];
 static uint32_t row[HUD_W];
+static unsigned hud_tick,hud_gen;
+static SceUID hud_pid=-1;
+static bool hud_valid;
 
 psvs_gui_mode_t psvs_gui_get_mode(void) {
     return __atomic_load_n(&mode,__ATOMIC_ACQUIRE) ? PSVS_GUI_MODE_OSD : PSVS_GUI_MODE_HIDDEN;
@@ -103,7 +108,10 @@ static void hud_build(void) {
     fmt_clock(gpuclk,sizeof(gpuclk),psvs_oc_get_freq(PSVS_OC_DEVICE_GPU_ES4));
     snprintf(b,sizeof(b),"CPU1 %s | CPU2 %s | CPU3 %s | CPU4 %s",c[0],c[1],c[2],c[3]); text(8,5,b);
     snprintf(b,sizeof(b),"CPU GEN: %s | FREQ: %s",total,cpuclk); text(8,21,b);
-    snprintf(b,sizeof(b),"GPU: N/A | FREQ: %s",gpuclk); text(8,37,b);
+    int gpu=psvs_gpu_get_activity();
+    if(gpu>=0) snprintf(b,sizeof(b),"GPU ACT~: %d%% | FREQ: %s",gpu,gpuclk);
+    else snprintf(b,sizeof(b),"GPU: N/A | FREQ: %s",gpuclk);
+    text(8,37,b);
     psvs_memory_t *m=psvs_perf_get_memusage();
     mem_row(53,"RAM",m->main_total,m->main_free);
     mem_row(69,"VRAM",m->cdram_total,m->cdram_free);
@@ -131,9 +139,12 @@ void psvs_gui_compact(const SceDisplayFrameBuf *fb) {
     if(!fb || fb->pixelformat!=0 || !fb->base || fb->pitch<fb->width ||
        fb->width<HUD_W+12 || fb->height<HUD_H+12 ||
        fb->width>1920 || fb->height>1088 || fb->pitch>4096) return;
-    // The display hook serializes access. Refresh on each submission, not a
-    // 100 ms cache; 1 kHz screen drawing is impossible on a 60 Hz panel.
-    hud_build();
+    // Keep the cached HUD visible on every submitted framebuffer; metrics and
+    // graph are redrawn only once per second, or immediately on app/toggle change.
+    unsigned now=ksceKernelGetProcessTimeLowCore(),gen=psvs_gui_generation();
+    if(!hud_valid || hud_pid!=g_pid || hud_gen!=gen || now-hud_tick>=1000000) {
+        hud_valid=true;hud_pid=g_pid;hud_gen=gen;hud_tick=now;hud_build();
+    }
     for(unsigned y=0;y<HUD_H;y++) {
         uintptr_t dst=(uintptr_t)fb->base+4*((y+6)*fb->pitch+6);
         if(ksceKernelCopyFromUser(row,(const void *)dst,sizeof(row))<0) break;
