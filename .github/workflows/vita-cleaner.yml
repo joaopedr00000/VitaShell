@@ -1,0 +1,45 @@
+name: Cangaco Cleaner experimental
+on:
+  push:
+    branches: [experimental/vita-cleaner]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host safety policy tests
+        run: |
+          cc -std=c99 -Wall -Wextra -Itools/vita-cleaner tools/vita-cleaner/policy_test.c -o /tmp/policy-test
+          /tmp/policy-test
+      - name: Fetch pinned SDK samples
+        run: |
+          git clone https://github.com/vitasdk/samples.git samples
+          git -C samples checkout 974d32bd751190b59100d8967ac7dabf825599e7
+      - name: Build native VPK
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work vitasdk/vitasdk:2026.08 sh -ec '
+            cmake -S tools/vita-cleaner -B cleaner-build -DSAMPLES_DIR=/work/samples -DCMAKE_BUILD_TYPE=Release
+            cmake --build cleaner-build --parallel 2
+          '
+      - name: Validate package
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("cleaner-build/CangacoCleaner.vpk") as z:
+              assert z.testzip() is None
+              assert z.read("eboot.bin")[:4] == b"SCE\0"
+              assert "sce_sys/param.sfo" in z.namelist()
+          PY
+          mkdir -p dist
+          cp cleaner-build/CangacoCleaner.vpk tools/vita-cleaner/README.md dist/
+          cd dist
+          sha256sum CangacoCleaner.vpk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CangacoCleaner-B001
+          path: dist/
+          if-no-files-found: error
