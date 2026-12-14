@@ -1,4 +1,4 @@
-# Cangaco Cleaner B002
+# Cangaco Cleaner B003
 
 Standalone native experimental app, Title ID CGCL00001. No VitaShell runtime modifications, database rebuild, kernel plugin, or global RAM purge. Read-only inventory of accessible ux0, uma0, imc0, ur0; protected OS mounts excluded. No automatic deletion; select and confirm L+R+X. Close other apps, cancel downloads via LiveArea/PKGj before cleaning.
 
@@ -8,7 +8,7 @@ Standalone native experimental app, Title ID CGCL00001. No VitaShell runtime mod
 - Reports free app RAM/VRAM; releases own buffers at exit. No forced memory purge of other apps.
 - 8192 candidates, 32 levels, path max 511 bytes; access errors and limits displayed. No network.
 - X mark; Square bulk mark dumps/logs; L/R filter; D-pad navigate; Triangle review; Start scan; Circle exit. L+R+X confirms deletion.
-- No hardware/Vita3K validation yet. UI uses pinned VitaSDK samples debugScreen. Not a public release.
+- No hardware/Vita3K validation yet. UI uses a native double-buffered 960x544 pixel renderer and pinned VitaSDK sample font. Not a public release.
 
 ## App manager (SELECT)
 - List native applications in ux0:app with validated param.sfo TITLE_ID and title. No uninstall of system NPXS IDs, Cleaner, VitaShell or molecularShell.
@@ -16,3 +16,6 @@ Standalone native experimental app, Title ID CGCL00001. No VitaShell runtime mod
 - Separate data reset for exact nine-character uppercase alphanumeric Title ID directories under data on ux0/uma0/imc0/ur0. Preview file count/size, compare two tree snapshots, remove only matching files after explicit L+R+X. Saves inside the selected data folder can be lost; native user/savedata folders are untouched by this operation. Empty nested directories may remain.
 - Possible orphan detection compares mounted app roots and Promoter existence; missing/ambiguous query results are not proof of absence. Unknown custom-name folders are not guessed or removed. No automatic bulk deletion.
 - No hardware test yet. Native package service may reject actions on unsupported firmware.
+
+## B003 graphics
+Native graphical main menu with storage cards and progress bars, four navigation tiles, highlighted eight-row lists, colored category labels and confirmation panels. No vitaGL/vita2d dependency; two 2 MiB CDRAM buffers and SDK display API. Directional controls, X, Circle, L/R. No touch support in this build. Data deletion remains explicit; unknown custom folder names are not inferred. App manager filters start directly from each home tile. No physical or emulator validation yet.

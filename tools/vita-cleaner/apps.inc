@@ -178,27 +178,35 @@ static void uninstall_app(const AppItem *a){
     clear();P("\n  %s\n  Resultado: 0x%08X\n\n  X voltar\n",rc>=0?"Pedido de desinstalacao aceito. Confira a LiveArea.":"Nao concluido. Nenhuma exclusao manual da pasta app foi feita.",(unsigned)rc);
     press();
 }
-static void apps_menu(void){
+static void apps_menu(unsigned initial){
     items=calloc(APPS_MAX,sizeof(*items));if(!items){clear();P("Memoria insuficiente.\n");press();return;}
-    apps_scan();
+    apps_scan();af=initial;app_index();
     for(;;){
-        clear();P("\n  \x1b[96mCANGACO CLEANER / APLICATIVOS\x1b[0m\n\n  %u registros | %u limites/erros | filtro %s\n\n",ac,alim,af?app_labels[af]:"TODOS");
-        unsigned first=ai/10*10;
-        for(unsigned i=first;i<an&&i<first+10;i++){
-            AppItem *a=&items[avis[i]];
-            P("  %c %-7s %s  %.52s\n",i==ai?'>':' ',app_labels[a->kind],a->id,a->kind==A_INSTALLED?a->title:a->path);
+        header("GERENCIADOR DE APPS");
+        rect(24,82,912,54,PANEL);
+        linef(36,91,WHITE,"%u registros  |  %u limites/erros",ac,alim);
+        linef(36,113,MUTED,"Filtro: %s",af?app_labels[af]:"TODOS");
+        unsigned first=ai/8*8;
+        for(unsigned i=first;i<an&&i<first+8;i++){
+            AppItem *a=&items[avis[i]];int y=148+(int)(i-first)*39;
+            rect(24,y,912,36,i==ai?BLUE:PANEL);
+            linef(36,y+2,a->kind>=A_ORPHAN?AMBER:GREEN,"%s",app_labels[a->kind]);
+            linef(128,y+2,WHITE,"%s",a->id);
+            text(220,y+11,a->kind==A_INSTALLED?a->title:a->path,1,2,WHITE,87);
         }
-        if(!an)P("  Nenhum item neste filtro.\n");
-        P("\n  X abrir acao | L/R filtro | UP/DOWN navegar | START atualizar | O voltar\n  APP: desinstalar via sistema. DADOS: apagar pasta vinculada pelo Title ID.\n  ORFAO?: possivel dado residual. INCERTO: nao confirmado.\n  Pastas com nome personalizado nao sao classificadas automaticamente.\n");
+        if(!an)text(48,200,"Nenhum item nesta categoria.",2,2,MUTED,40);
+        linef(24,471,AMBER,"ORFAO? e apenas uma suspeita. Faca backup antes de apagar.");
+        footer("X abrir acao  |  L/R filtro  |  UP/DOWN navegar  |  START atualizar  |  O voltar");
+        gui_present();
         unsigned k=press();if(k&SCE_CTRL_CIRCLE)break;
-        if(k&SCE_CTRL_START){apps_scan();continue;}
+        if(k&SCE_CTRL_START){unsigned keep=af;apps_scan();af=keep;app_index();continue;}
         if(k&SCE_CTRL_UP&&ai)ai--;
         if(k&SCE_CTRL_DOWN&&ai+1<an)ai++;
         if(k&SCE_CTRL_LTRIGGER){af=(af+4)%5;ai=0;app_index();}
         if(k&SCE_CTRL_RTRIGGER){af=(af+1)%5;ai=0;app_index();}
         if((k&SCE_CTRL_CROSS)&&an){AppItem a=items[avis[ai]];
             if(a.kind==A_INSTALLED)uninstall_app(&a);else data_delete(&a);
-            apps_scan();
+            unsigned keep=af;apps_scan();af=keep;app_index();
         }
     }
     free(items);items=NULL;

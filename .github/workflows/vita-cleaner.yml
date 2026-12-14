@@ -40,6 +40,6 @@ jobs:
           sha256sum CangacoCleaner.vpk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: CangacoCleaner-B002
+          name: CangacoCleaner-B003
           path: dist/
           if-no-files-found: error
