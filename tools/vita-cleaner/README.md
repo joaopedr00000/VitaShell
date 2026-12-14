@@ -1,4 +1,4 @@
-# Cangaco Cleaner B001
+# Cangaco Cleaner B002
 
 Standalone native experimental app, Title ID CGCL00001. No VitaShell runtime modifications, database rebuild, kernel plugin, or global RAM purge. Read-only inventory of accessible ux0, uma0, imc0, ur0; protected OS mounts excluded. No automatic deletion; select and confirm L+R+X. Close other apps, cancel downloads via LiveArea/PKGj before cleaning.
 
@@ -9,3 +9,10 @@ Standalone native experimental app, Title ID CGCL00001. No VitaShell runtime mod
 - 8192 candidates, 32 levels, path max 511 bytes; access errors and limits displayed. No network.
 - X mark; Square bulk mark dumps/logs; L/R filter; D-pad navigate; Triangle review; Start scan; Circle exit. L+R+X confirms deletion.
 - No hardware/Vita3K validation yet. UI uses pinned VitaSDK samples debugScreen. Not a public release.
+
+## App manager (SELECT)
+- List native applications in ux0:app with validated param.sfo TITLE_ID and title. No uninstall of system NPXS IDs, Cleaner, VitaShell or molecularShell.
+- Uninstall through ScePromoterUtilityDeletePkg (same system service used by VitaShell), never manually delete app directory or rebuild app.db. System uninstallation may remove associated saves, DLC and patches; explicit confirmation, user must close app and back up.
+- Separate data reset for exact nine-character uppercase alphanumeric Title ID directories under data on ux0/uma0/imc0/ur0. Preview file count/size, compare two tree snapshots, remove only matching files after explicit L+R+X. Saves inside the selected data folder can be lost; native user/savedata folders are untouched by this operation. Empty nested directories may remain.
+- Possible orphan detection compares mounted app roots and Promoter existence; missing/ambiguous query results are not proof of absence. Unknown custom-name folders are not guessed or removed. No automatic bulk deletion.
+- No hardware test yet. Native package service may reject actions on unsupported firmware.
