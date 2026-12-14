@@ -17,12 +17,14 @@ b=s.index("int ksceDisplaySetFrameBufInternal_patched",a)
 s=s[:a]+"static unsigned hud_hook_busy;\n\n"+s[b:]
 a=s.index("    psvs_gui_mode_t mode = psvs_gui_get_mode();")
 b=s.index("DISPLAY_HOOK_RET:",a)
-s=s[:a]+"""    if (psvs_gui_get_mode() != PSVS_GUI_MODE_OSD)
-        goto DISPLAY_HOOK_RET;
-    if (!__atomic_exchange_n(&hud_hook_busy,1,__ATOMIC_ACQUIRE)) {
-        psvs_perf_calc_fps();
-        psvs_perf_poll_memory();
-        psvs_gui_compact(pParam);
+s=s[:a]+"""    if (!__atomic_exchange_n(&hud_hook_busy,1,__ATOMIC_ACQUIRE)) {
+        if (psvs_gui_get_mode() == PSVS_GUI_MODE_OSD) {
+            psvs_perf_calc_fps();
+            psvs_perf_poll_memory();
+            psvs_gui_compact(pParam);
+        } else {
+            psvs_gui_restore(pParam);
+        }
         __atomic_store_n(&hud_hook_busy,0,__ATOMIC_RELEASE);
     }
 

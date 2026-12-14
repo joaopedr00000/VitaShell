@@ -18,6 +18,8 @@ jobs:
           python3 tools/psvshell-compact/patch.py upstream
           ! grep -E 'PSVS_GUI_MODE_(FULL|FPS)' upstream/src/{main,gui}.c
           grep -F 'GPU: N/A' upstream/src/gui.c
+          ! grep -F 'SWAP:' upstream/src/gui.c
+          grep -F '500000U' upstream/src/gui.c
       - name: Compile original PSVshell module
         run: |
           docker run --rm -v "$PWD:/workspace" -w /workspace/upstream vitasdk/vitasdk:2026.08 sh -ec '
@@ -41,6 +43,6 @@ jobs:
           sha256sum PSVshell.skprx > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: PSVshell-live-fps-frametime
+          name: PSVshell-compact-500ms
           path: dist/
           if-no-files-found: error

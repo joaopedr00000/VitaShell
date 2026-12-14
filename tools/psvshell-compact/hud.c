@@ -13,10 +13,10 @@
 #include "gpu_activity.h"
 SceUInt32 ksceKernelGetProcessTimeLowCore(void);
 
-#define HUD_W 440
-#define HUD_H 154
-#define BG 0x80000000U
-#define BORDER 0xFFAAAAAAU
+#define HUD_W 368
+#define HUD_H 136
+#define BG 0x60000000U
+#define BORDER 0xFF909090U
 #define TEXT 0xFFFFFFFFU
 #define GRID 0xFF777777U
 #define TRACE 0xFFECECECU
@@ -24,7 +24,26 @@ SceUInt32 ksceKernelGetProcessTimeLowCore(void);
 
 static unsigned mode, generation, last_buttons;
 static uint32_t pixels[HUD_H][HUD_W];
-static uint32_t row[HUD_W];
+/* Stage all rows before writing, and avoid repeatedly blending an already
+ * painted row when a game submits the same framebuffer without repainting. */
+#define HUD_SLOTS 3
+typedef struct {
+    uintptr_t base;
+    SceUID pid;
+    unsigned pitch,width,height,format,age;
+    unsigned valid[HUD_H];
+    uint32_t original[HUD_H][HUD_W];
+    uint32_t painted[HUD_H][HUD_W];
+} HudSlot;
+typedef struct {
+    HudSlot slot[HUD_SLOTS];
+    uint32_t incoming[HUD_H][HUD_W];
+    uint32_t output[HUD_H][HUD_W];
+} HudWorkspace;
+static HudWorkspace *ws;
+static SceUID ws_uid=-1;
+static unsigned age,fast_tick;
+static bool fast_valid;
 static unsigned hud_tick,hud_gen;
 static SceUID hud_pid=-1;
 static bool hud_valid;
@@ -45,8 +64,19 @@ void psvs_gui_input_check(uint32_t buttons) {
     }
     last_buttons=buttons;
 }
-int psvs_gui_init(void) { return 0; }
-void psvs_gui_deinit(void) {}
+int psvs_gui_init(void) {
+    unsigned size=(sizeof(HudWorkspace)+4095U)&~4095U;
+    ws_uid=ksceKernelAllocMemBlock("psvs_hud_stage",SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW,size,NULL);
+    if(ws_uid<0) return ws_uid;
+    int rc=ksceKernelGetMemBlockBase(ws_uid,(void **)&ws);
+    if(rc<0 || !ws) {ksceKernelFreeMemBlock(ws_uid);ws_uid=-1;ws=NULL;return rc<0?rc:-1;}
+    memset(ws,0,sizeof(*ws));
+    return 0;
+}
+void psvs_gui_deinit(void) {
+    if(ws_uid>=0) ksceKernelFreeMemBlock(ws_uid);
+    ws_uid=-1;ws=NULL;
+}
 
 static void put(int x,int y,uint32_t v) {
     if((unsigned)x<HUD_W && (unsigned)y<HUD_H) pixels[y][x]=v;
@@ -89,7 +119,7 @@ static void line(int x0,int y0,int x1,int y1,uint32_t color) {
         if(e2<=dx){e+=dx;y0+=sy;}
     }
 }
-static int graph_y(unsigned us) { return 148-(int)((us>50000?50000:us)*29/50000); }
+static int graph_y(unsigned us) { return 130-(int)((us>50000?50000:us)*23/50000); }
 static void hud_build(void) {
     for(int y=0;y<HUD_H;y++) for(int x=0;x<HUD_W;x++) {
         int a=x<HUD_W-1-x?x:HUD_W-1-x;
@@ -106,35 +136,34 @@ static void hud_build(void) {
     fmt_percent(total,sizeof(total),ncpu?(sum+ncpu/2)/ncpu:255);
     fmt_clock(cpuclk,sizeof(cpuclk),psvs_oc_get_freq(PSVS_OC_DEVICE_CPU));
     fmt_clock(gpuclk,sizeof(gpuclk),psvs_oc_get_freq(PSVS_OC_DEVICE_GPU_ES4));
-    snprintf(b,sizeof(b),"CPU1 %s | CPU2 %s | CPU3 %s | CPU4 %s",c[0],c[1],c[2],c[3]); text(8,5,b);
-    snprintf(b,sizeof(b),"CPU GEN: %s | FREQ: %s",total,cpuclk); text(8,21,b);
+    snprintf(b,sizeof(b),"CPU1:%s CPU2:%s CPU3:%s CPU4:%s",c[0],c[1],c[2],c[3]); text(8,4,b);
+    snprintf(b,sizeof(b),"CPU GEN: %s | FREQ: %s",total,cpuclk); text(8,18,b);
     int gpu=psvs_gpu_get_activity();
     if(gpu>=0) snprintf(b,sizeof(b),"GPU ACT~: %d%% | FREQ: %s",gpu,gpuclk);
     else snprintf(b,sizeof(b),"GPU: N/A | FREQ: %s",gpuclk);
-    text(8,37,b);
+    text(8,32,b);
     psvs_memory_t *m=psvs_perf_get_memusage();
-    mem_row(53,"RAM",m->main_total,m->main_free);
-    mem_row(69,"VRAM",m->cdram_total,m->cdram_free);
-    mem_row(85,"PHYCONT",m->phycont_total,m->phycont_free);
-    text(296,85,"SWAP: N/A");
-    text(8,126,"FT 0-50ms:");
+    mem_row(46,"RAM",m->main_total,m->main_free);
+    mem_row(60,"VRAM",m->cdram_total,m->cdram_free);
+    mem_row(74,"PHYCONT",m->phycont_total,m->phycont_free);
+    text(8,112,"FT 0-50ms:");
 }
 static void hud_update_frame_metrics(void) {
-    // Only clear/redraw live FPS and frametime; leave slow metrics intact.
+    // Only clear/redraw the 500 ms FPS and frametime fields.
     // These regions are inside the background, away from the rounded border.
-    for(int y=101;y<115;y++)
+    for(int y=88;y<102;y++)
         for(int x=8;x<HUD_W-8;x++) pixels[y][x]=BG;
-    for(int y=119;y<=148;y++)
+    for(int y=107;y<=130;y++)
         for(int x=104;x<HUD_W-8;x++) pixels[y][x]=BG;
     char b[48];
     int fps=psvs_perf_get_fps();
     if(fps>=0) snprintf(b,sizeof(b),"FPS: %d",fps);
     else snprintf(b,sizeof(b),"FPS: --");
-    text(8,101,b);
+    text(8,88,b);
     unsigned ft=psvs_perf_get_frametime();
     if(ft) snprintf(b,sizeof(b),"| FRAMETIME: %u.%03u ms",ft/1000,ft%1000);
     else snprintf(b,sizeof(b),"| FRAMETIME: -- ms");
-    text(104,101,b);
+    text(104,88,b);
     for(int x=104;x<HUD_W-8;x+=4) {
         put(x,graph_y(16667),GRID);
         put(x,graph_y(33333),GRID);
@@ -148,27 +177,87 @@ static void hud_update_frame_metrics(void) {
         prevx=x;prevy=y;
     }
 }
-void psvs_gui_compact(const SceDisplayFrameBuf *fb) {
-    if(!fb || fb->pixelformat!=0 || !fb->base || fb->pitch<fb->width ||
-       fb->width<HUD_W+12 || fb->height<HUD_H+12 ||
-       fb->width>1920 || fb->height>1088 || fb->pitch>4096) return;
-    // Slow metrics refresh at 1 Hz (or app/toggle change).
-    // FPS, frametime and its graph follow every accepted frame submission.
-    unsigned now=ksceKernelGetProcessTimeLowCore(),gen=psvs_gui_generation();
-    if(!hud_valid || hud_pid!=g_pid || hud_gen!=gen || now-hud_tick>=1000000) {
-        hud_valid=true;hud_pid=g_pid;hud_gen=gen;hud_tick=now;hud_build();
+static int fb_valid(const SceDisplayFrameBuf *fb) {
+    return ws && fb && fb->pixelformat==0 && fb->base && fb->pitch>=fb->width &&
+        fb->width>=HUD_W+12 && fb->height>=HUD_H+12 &&
+        fb->width<=1920 && fb->height<=1088 && fb->pitch<=4096;
+}
+static uintptr_t row_address(const SceDisplayFrameBuf *fb,unsigned y) {
+    return (uintptr_t)fb->base+4*((y+6)*fb->pitch+6);
+}
+static int slot_match(const HudSlot *s,const SceDisplayFrameBuf *fb,SceUID pid) {
+    return s->base==(uintptr_t)fb->base && s->pid==pid && s->pitch==fb->pitch &&
+        s->width==fb->width && s->height==fb->height && s->format==fb->pixelformat;
+}
+static HudSlot *find_slot(const SceDisplayFrameBuf *fb,SceUID pid,int create) {
+    HudSlot *victim=&ws->slot[0];
+    for(unsigned i=0;i<HUD_SLOTS;i++) {
+        HudSlot *s=&ws->slot[i];
+        if(s->base && s->pid!=pid) {s->base=0;memset(s->valid,0,sizeof(s->valid));}
+        if(slot_match(s,fb,pid)) return s;
+        if(!s->base || (victim->base && (unsigned)(age-s->age)>(unsigned)(age-victim->age))) victim=s;
     }
-    hud_update_frame_metrics();
+    if(!create) return NULL;
+    victim->base=(uintptr_t)fb->base;victim->pid=pid;victim->pitch=fb->pitch;
+    victim->width=fb->width;victim->height=fb->height;victim->format=fb->pixelformat;
+    memset(victim->valid,0,sizeof(victim->valid));
+    return victim;
+}
+static uint32_t tint(uint32_t bg) {
+    // Keep 75% of original RGB (25% darkening), with a neutral gray tint.
+    return (bg&0xff000000U)+((bg&0x00fefefeU)>>1)+((bg&0x00fcfcfcU)>>2)+0x00060606U;
+}
+static void composite(const SceDisplayFrameBuf *fb,int show) {
+    if(!fb_valid(fb)) return;
+    HudSlot *s=find_slot(fb,ksceKernelGetProcessId(),show);
+    if(!s) return;
+    s->age=++age;
+    // Abort before modifying anything when a source row cannot be copied.
     for(unsigned y=0;y<HUD_H;y++) {
-        uintptr_t dst=(uintptr_t)fb->base+4*((y+6)*fb->pitch+6);
-        if(ksceKernelCopyFromUser(row,(const void *)dst,sizeof(row))<0) break;
-        for(unsigned x=0;x<HUD_W;x++) {
-            uint32_t fg=pixels[y][x],bg=row[x];
-            if(fg==BG) {
-                // Cheap 50% black + subtle gray tint, preserve framebuffer alpha.
-                row[x]=(bg&0xFF000000U)|(((bg&0x00FEFEFEU)>>1)+0x00101010U);
-            } else if(fg) row[x]=fg;
-        }
-        if(ksceKernelCopyToUser((void *)dst,row,sizeof(row))<0) break;
+        if(ksceKernelCopyFromUser(ws->incoming[y],(const void *)row_address(fb,y),sizeof(ws->incoming[y]))<0) return;
     }
+    for(unsigned y=0;y<HUD_H;y++) {
+        const uint32_t *in=ws->incoming[y];
+        int same=s->valid[y] && !memcmp(in,s->painted[y],sizeof(s->painted[y]));
+        if(!same) {
+            memcpy(s->original[y],in,sizeof(s->original[y]));
+            s->valid[y]=0;
+        }
+        for(unsigned x=0;x<HUD_W;x++) {
+            uint32_t bg=s->original[y][x],fg=pixels[y][x];
+            uint32_t out=bg;
+            if(show) {
+                if(fg==BG) out=tint(bg);
+                else if(fg) out=(bg&0xff000000U)|(fg&0x00ffffffU);
+            }
+            ws->output[y][x]=out;
+        }
+    }
+    // Commit contiguous rows only after the complete HUD has been staged.
+    // Keep a record of completed rows in case a user copy fails.
+    for(unsigned y=0;y<HUD_H;y++) {
+        if(!memcmp(ws->incoming[y],ws->output[y],sizeof(ws->output[y]))) continue;
+        if(ksceKernelCopyToUser((void *)row_address(fb,y),ws->output[y],sizeof(ws->output[y]))<0) break;
+        memcpy(s->painted[y],ws->output[y],sizeof(s->painted[y]));
+        s->valid[y]=show;
+    }
+    if(!show) {s->base=0;memset(s->valid,0,sizeof(s->valid));}
+}
+void psvs_gui_compact(const SceDisplayFrameBuf *fb) {
+    if(!fb_valid(fb)) return;
+    unsigned now=ksceKernelGetProcessTimeLowCore(),gen=psvs_gui_generation();
+    bool reset=!hud_valid || hud_pid!=g_pid || hud_gen!=gen;
+    if(reset || now-hud_tick>=1000000U) {
+        hud_valid=true;hud_pid=g_pid;hud_gen=gen;
+        hud_tick=reset?now:hud_tick+((now-hud_tick)/1000000U)*1000000U;hud_build();
+        // hud_build clears the fast fields, so rebuild those on this frame too.
+        fast_valid=false;
+    }
+    if(!fast_valid || now-fast_tick>=500000U) {
+        fast_valid=true;fast_tick=hud_tick+((now-hud_tick)/500000U)*500000U;hud_update_frame_metrics();
+    }
+    composite(fb,1);
+}
+void psvs_gui_restore(const SceDisplayFrameBuf *fb) {
+    if(ws) composite(fb,0);
 }
