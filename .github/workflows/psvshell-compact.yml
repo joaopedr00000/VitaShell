@@ -1,4 +1,4 @@
-name: PSVshell compact HUD
+name: PSVshell single performance HUD
 on:
   push:
     branches: [experimental/psvshell-compact-osd]
@@ -16,6 +16,8 @@ jobs:
           git clone https://github.com/Electry/PSVshell.git upstream
           git -C upstream checkout 9a47b0eb22c60bdbddd8c7b5c9f1218c7e8a3037
           python3 tools/psvshell-compact/patch.py upstream
+          ! grep -E 'PSVS_GUI_MODE_(FULL|FPS)' upstream/src/{main,gui}.c
+          grep -F 'GPU: N/A' upstream/src/gui.c
       - name: Compile original PSVshell module
         run: |
           docker run --rm -v "$PWD:/workspace" -w /workspace/upstream vitasdk/vitasdk:2026.08 sh -ec '
@@ -37,6 +39,6 @@ jobs:
           sha256sum PSVshell.skprx > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: PSVshell-compact-osd
+          name: PSVshell-single-hud
           path: dist/
           if-no-files-found: error
