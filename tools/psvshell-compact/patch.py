@@ -61,6 +61,6 @@ static psvs_battery_t g_perf_batt;
 """+(here/"telemetry.inc").read_text()+s[b:]
 write("src/perf.c",s)
 s=read("src/perf.h")
-s=replace(s,"int psvs_perf_get_fps();","int psvs_perf_get_fps();\nuint32_t psvs_perf_get_cpu_snapshot(void);\nint psvs_perf_publish_fps(void);\nunsigned psvs_perf_get_frametime(void);\nunsigned psvs_perf_get_history(unsigned *out,unsigned cap);")
+s=replace(s,"int psvs_perf_get_fps();","int psvs_perf_get_fps();\nuint32_t psvs_perf_get_cpu_snapshot(void);\nunsigned psvs_perf_get_frametime(void);\nunsigned psvs_perf_get_history(unsigned *out,unsigned cap);")
 write("src/perf.h",s)
 print("PSVshell: single HUD, per-frame timing, original OC/profile core retained.")

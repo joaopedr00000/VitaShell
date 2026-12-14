@@ -4,7 +4,6 @@ static SceUID ft_pid=-1;
 static unsigned ft_generation, ft_last;
 static bool ft_valid;
 static int compact_fps=-1;
-static unsigned fps_sum,fps_count;
 static uint32_t cpu_snapshot=0xFFFFFFFFU;
 static unsigned cpu_mask_last;
 static bool cpu_baseline;
@@ -22,7 +21,7 @@ void psvs_perf_calc_fps(void) {
     ft_last=now;
     if(!ft_valid || ft_pid!=g_pid || ft_generation!=gen || dt>5000000) {
         ft_valid=true;ft_pid=g_pid;ft_generation=gen;
-        ft_head=ft_count=compact_ft=fps_sum=fps_count=0;
+        ft_head=ft_count=compact_ft=0;
         compact_fps=-1;
         return;
     }
@@ -30,16 +29,14 @@ void psvs_perf_calc_fps(void) {
     compact_ft=dt;
     ft_history[ft_head]=dt;ft_head=(ft_head+1)%FT_HISTORY;
     if(ft_count<FT_HISTORY) ft_count++;
-    fps_sum+=dt;fps_count++;
-}
-int psvs_perf_publish_fps(void) {
-    // Called exactly when the slow HUD snapshot is rebuilt. This avoids
-    // two independent 1 Hz clocks and an extra second of display latency.
-    if(fps_count && fps_sum) {
-        compact_fps=(int)(((uint64_t)1000000U*fps_count+fps_sum/2)/fps_sum);
-        fps_sum=fps_count=0;
-    } else if(!ft_count) compact_fps=-1;
-    return compact_fps;
+    // Recompute at every frame, using a short trailing window to avoid
+    // misleading oscillation from individual frame scheduling jitter.
+    unsigned n=0,sum=0;
+    while(n<ft_count && sum<250000U) {
+        sum+=ft_history[(ft_head+FT_HISTORY-1-n)%FT_HISTORY];
+        n++;
+    }
+    compact_fps=sum?(int)(((uint64_t)1000000U*n+sum/2)/sum):-1;
 }
 int psvs_perf_get_fps(void) { return compact_fps; }
 int psvs_perf_get_load(int core) {

@@ -117,21 +117,20 @@ static void hud_build(void) {
     mem_row(69,"VRAM",m->cdram_total,m->cdram_free);
     mem_row(85,"PHYCONT",m->phycont_total,m->phycont_free);
     text(296,85,"SWAP: N/A");
-    // Snapshot FPS together with the other one-second metrics.
-    int fps=psvs_perf_publish_fps();
-    if(fps>=0) snprintf(b,sizeof(b),"FPS: %d",fps);
-    else snprintf(b,sizeof(b),"FPS: --");
-    text(8,101,b);
     text(8,126,"FT 0-50ms:");
 }
-static void hud_update_frametime(void) {
-    // Only clear/redraw the live frametime fields; leave slow metrics intact.
+static void hud_update_frame_metrics(void) {
+    // Only clear/redraw live FPS and frametime; leave slow metrics intact.
     // These regions are inside the background, away from the rounded border.
     for(int y=101;y<115;y++)
-        for(int x=104;x<HUD_W-8;x++) pixels[y][x]=BG;
+        for(int x=8;x<HUD_W-8;x++) pixels[y][x]=BG;
     for(int y=119;y<=148;y++)
         for(int x=104;x<HUD_W-8;x++) pixels[y][x]=BG;
     char b[48];
+    int fps=psvs_perf_get_fps();
+    if(fps>=0) snprintf(b,sizeof(b),"FPS: %d",fps);
+    else snprintf(b,sizeof(b),"FPS: --");
+    text(8,101,b);
     unsigned ft=psvs_perf_get_frametime();
     if(ft) snprintf(b,sizeof(b),"| FRAMETIME: %u.%03u ms",ft/1000,ft%1000);
     else snprintf(b,sizeof(b),"| FRAMETIME: -- ms");
@@ -154,12 +153,12 @@ void psvs_gui_compact(const SceDisplayFrameBuf *fb) {
        fb->width<HUD_W+12 || fb->height<HUD_H+12 ||
        fb->width>1920 || fb->height>1088 || fb->pitch>4096) return;
     // Slow metrics refresh at 1 Hz (or app/toggle change).
-    // Frametime and its graph follow every accepted frame submission.
+    // FPS, frametime and its graph follow every accepted frame submission.
     unsigned now=ksceKernelGetProcessTimeLowCore(),gen=psvs_gui_generation();
     if(!hud_valid || hud_pid!=g_pid || hud_gen!=gen || now-hud_tick>=1000000) {
         hud_valid=true;hud_pid=g_pid;hud_gen=gen;hud_tick=now;hud_build();
     }
-    hud_update_frametime();
+    hud_update_frame_metrics();
     for(unsigned y=0;y<HUD_H;y++) {
         uintptr_t dst=(uintptr_t)fb->base+4*((y+6)*fb->pitch+6);
         if(ksceKernelCopyFromUser(row,(const void *)dst,sizeof(row))<0) break;
