@@ -68,6 +68,7 @@ static void draw(void){
     rect(24,82,912,54,PANEL);
     linef(36,91,WHITE,"%u candidatos  |  %u marcados  |  %s",count,n,size);
     linef(36,113,MUTED,"Filtro: %s   |   %u erros / %u limites",labels[filter],errors,skipped);
+    rect(704,92,218,34,BLUE);text(715,101,"[] Marcar / desmarcar",1,2,WHITE,25);
     unsigned first=cursor/8*8;
     for(unsigned i=first;i<vcount&&i<first+8;i++){
         Entry *e=&list[visible[i]];int y=148+(int)(i-first)*39;
@@ -80,11 +81,11 @@ static void draw(void){
     }
     if(!vcount)text(48,200,"Nenhum item nesta categoria.",2,2,MUTED,40);
     linef(24,471,AMBER,"PKG? cancelados | ARQ instaladores | TEMP? revisar | cache manual.");
-    footer("X marcar  |  [] logs/dumps  |  TRI limpar  |  L/R filtro  |  START analisar  |  O voltar");
+    footer("X marcar  |  [] marcar tudo no filtro  |  TRI limpar  |  L/R filtro  |  START analisar  |  O voltar");
     gui_present();
 }
 static void scan(void){count=errors=skipped=aborted=0;scanned=files=dirs=0;cursor=filter=0;SceRtcTick t={0};now=sceRtcGetCurrentTick(&t)>=0?t.tick:0;storage();clear();P("\n  Analisando armazenamento...\n");for(unsigned i=0;i<4&&!aborted;i++){SceIoStat st;if(sceIoGetstat(vols[i],&st)>=0||present[i])inventory(vols[i],0);}if(!aborted){tasks("ux0:/bgdl/t");tasks("ux0:/pkgj");}if(aborted){count=0;clear();P("\n  Analise cancelada. X continuar.\n");press();}index_list();}
-static int cleanup(void){unsigned n,t;uint64_t bytes;selected(&n,&bytes,&t);if(!n)return 0;char b[32];human(b,sizeof(b),bytes);clear();P("\n  CONFIRMAR LIMPEZA PERMANENTE\n\n  %u itens / %s\n  Feche outros apps e pare downloads/instalacoes.\n",n,b);if(t)P("\n  %u tarefas PKG selecionadas. Confirme que foram CANCELADAS na LiveArea/PKGj.\n  Idade nao garante falha. Excluir tarefa errada perde o progresso.\n",t);P("\n  Segure L+R e pressione X. O cancela.\n");release_buttons();while(1){unsigned k=buttons();if(k&SCE_CTRL_CIRCLE)return 0;if((k&(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS))==(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS))break;sleep_ms(20);}
+static int cleanup(void){unsigned n,t;uint64_t bytes;selected(&n,&bytes,&t);if(!n)return 0;char b[32];human(b,sizeof(b),bytes);clear();P("\n  CONFIRMAR LIMPEZA PERMANENTE\n\n  %u itens / %s\n  Feche outros apps e pare downloads/instalacoes.\n",n,b);if(t)P("\n  %u tarefas PKG selecionadas. Confirme que foram CANCELADAS na LiveArea/PKGj.\n  Idade nao garante falha. Excluir tarefa errada perde o progresso.\n",t);P("\n  Revise tambem caches, instaladores e lixeira selecionados.\n  Segure L+R e pressione X. O cancela.\n");release_buttons();while(1){unsigned k=buttons();if(k&SCE_CTRL_CIRCLE)return 0;if((k&(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS))==(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS))break;sleep_ms(20);}
  uint64_t removed=0;unsigned done=0,failed=0;clear();P("\n  Limpando arquivos selecionados...\n");for(unsigned i=0;i<count;i++){Entry *e=&list[i];if(!e->selected)continue;if(e->kind==TASK){if(!remove_task(e,&removed,&done))failed++;}else if(same_file(e,e->kind)&&sceIoRemove(e->path)>=0){removed+=e->bytes;done++;}else failed++;}
  storage();clear();human(b,sizeof(b),removed);P("\n  LIMPEZA CONCLUIDA\n\n  %u arquivos removidos | %s em arquivos | %u itens ignorados/erros\n",done,b,failed);for(unsigned i=0;i<4;i++)if(present[i]){human(b,sizeof(b),free_space[i]);P("  %s %s livres agora\n",mounts[i],b);}P("\n  Sem rebuild. RAM global nao foi forcada.\n  X nova analise | O sair e liberar a memoria do Cleaner\n");if(press()&SCE_CTRL_CIRCLE)return 1;scan();return 0;}
 #include "apps.inc"
@@ -98,12 +99,12 @@ static int cleaner_menu(void){
         if(k&SCE_CTRL_LTRIGGER){filter=(filter+6)%7;cursor=0;index_list();}
         if(k&SCE_CTRL_RTRIGGER){filter=(filter+1)%7;cursor=0;index_list();}
         if((k&SCE_CTRL_CROSS)&&vcount){Entry *e=&list[visible[cursor]];e->selected=!e->selected;}
-        if(k&SCE_CTRL_SQUARE){int mark=0;for(unsigned i=0;i<count;i++)if((list[i].kind==LOG||list[i].kind==DUMP)&&!list[i].selected)mark=1;for(unsigned i=0;i<count;i++)if(list[i].kind==LOG||list[i].kind==DUMP)list[i].selected=mark;}
+        if(k&SCE_CTRL_SQUARE){int mark=0;for(unsigned i=0;i<vcount;i++)if(!list[visible[i]].selected)mark=1;for(unsigned i=0;i<vcount;i++)list[visible[i]].selected=mark;}
         if((k&SCE_CTRL_TRIANGLE)&&cleanup())return 0;
     }
 }
 static void home(unsigned choice){
-    storage();header("MANUTENCAO  01.03");
+    storage();header("MANUTENCAO  01.04");
     text(24,84,"Armazenamento",2,2,WHITE,28);
     for(unsigned i=0;i<4;i++){
         int x=24+i*230;rect(x,113,222,79,PANEL);
@@ -115,7 +116,7 @@ static void home(unsigned choice){
     }
     card(24,212,448,80,"Limpeza inteligente","Dumps, logs, caches e pacotes",choice==0);
     card(488,212,448,80,"Aplicativos","Desinstalar jogos e homebrews",choice==1);
-    card(24,304,448,80,"Dados dos apps","Apagar dados por Title ID",choice==2);
+    card(24,304,448,80,"Dados dos apps","Revisar pastas dos aplicativos",choice==2);
     card(488,304,448,80,"Dados residuais","Orfaos e pastas sem identificacao",choice==3);
     SceKernelFreeMemorySizeInfo m={0};m.size=sizeof(m);
     if(sceKernelGetFreeMemorySize(&m)>=0)linef(24,414,MUTED,"Memoria disponivel ao app: RAM %d MiB | VRAM %d MiB",m.size_user/1048576,m.size_cdram/1048576);

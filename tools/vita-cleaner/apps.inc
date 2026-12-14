@@ -5,7 +5,7 @@
 #include <psp2/appmgr.h>
 #include "apps_policy.h"
 #define APPS_MAX 2048
-typedef struct {char id[256],title[96],path[PATH];uint64_t bytes;unsigned kind,status;} AppItem;
+typedef struct {char id[256],title[96],path[PATH];uint64_t bytes;unsigned kind,status,selected;} AppItem;
 static AppItem *items;
 static unsigned ac,ai,af,avis[APPS_MAX],an,alim;
 enum { A_INSTALLED=1,A_DATA=2,A_ORPHAN=3,A_UNKNOWN=4 };
@@ -187,26 +187,44 @@ static void uninstall_app(const AppItem *a){
     clear();P("\n  %s\n  Resultado: 0x%08X\n\n  X voltar\n",rc>=0?"Pedido de desinstalacao aceito. Confira a LiveArea.":"Nao concluido. Nenhuma exclusao manual da pasta app foi feita.",(unsigned)rc);
     press();
 }
+static void review_selected_data(void){
+    unsigned n=0;uint64_t bytes=0;
+    for(unsigned i=0;i<ac;i++)if(items[i].selected&&items[i].kind!=A_INSTALLED){n++;bytes+=items[i].bytes;}
+    if(!n)return;
+    char b[32];human(b,sizeof(b),bytes);clear();
+    P("\n  REVISAO DAS PASTAS MARCADAS\n\n  %u pastas | %s estimados\n\n  Cada pasta sera apresentada para confirmacao individual.\n  Dados desconhecidos podem conter saves, jogos ou configuracoes.\n  X iniciar revisao | O voltar\n",n,b);
+    if(press()&SCE_CTRL_CIRCLE)return;
+    for(unsigned i=0;i<ac;i++){
+        if(!items[i].selected||items[i].kind==A_INSTALLED)continue;
+        clear();P("\n  PASTA MARCADA\n\n  %.180s\n\n  X revisar e confirmar esta pasta\n  Quadrado pular esta pasta\n  O encerrar revisao\n",items[i].path);
+        unsigned k=press();if(k&SCE_CTRL_CIRCLE)break;
+        if(k&SCE_CTRL_CROSS)data_delete(&items[i]);
+    }
+}
 static void apps_menu(unsigned initial){
     items=calloc(APPS_MAX,sizeof(*items));if(!items){clear();P("Memoria insuficiente.\n");press();return;}
     apps_scan();af=initial;app_index();
     for(;;){
         header("GERENCIADOR DE APPS");
         rect(24,82,912,54,PANEL);
-        linef(36,91,WHITE,"%u registros  |  %u limites/erros",ac,alim);
+        unsigned marked=0;for(unsigned i=0;i<ac;i++)marked+=items[i].selected!=0;
+        linef(36,91,WHITE,"%u registros  |  %u marcados  |  %u limites/erros",ac,marked,alim);
+        rect(704,92,218,34,BLUE);text(715,101,"[] Marcar / desmarcar",1,2,WHITE,25);
         linef(36,113,MUTED,"Filtro: %s",af?app_labels[af]:"TODOS");
         unsigned first=ai/8*8;
         for(unsigned i=first;i<an&&i<first+8;i++){
             AppItem *a=&items[avis[i]];int y=148+(int)(i-first)*39;
             rect(24,y,912,36,i==ai?BLUE:PANEL);
-            linef(36,y+2,a->kind>=A_ORPHAN?AMBER:GREEN,"%s",app_labels[a->kind]);
+            rect(34,y+9,18,18,a->selected?GREEN:LIGHT);
+            if(a->selected)text(36,y+10,"X",1,2,BG,1);
+            linef(58,y+10,a->kind>=A_ORPHAN?AMBER:GREEN,"%s",app_labels[a->kind]);
             text(132,y+10,a->kind==A_INSTALLED?a->title:a->path,1,2,WHITE,77);
             char sz[32];human(sz,sizeof(sz),a->bytes);
             if(a->kind!=A_INSTALLED)linef(790,y+10,a->status?GREEN:AMBER,"%s%s",a->status?"":">=",sz);
         }
         if(!an)text(48,200,"Nenhum item nesta categoria.",2,2,MUTED,40);
         linef(24,471,AMBER,"ORFAO? = suspeita | REVISAR = nome sem vinculo | Backup antes de apagar.");
-        footer("X abrir acao  |  L/R filtro  |  UP/DOWN navegar  |  START atualizar  |  O voltar");
+        footer("X acao  |  SELECT marcar  |  [] marcar tudo  |  TRI revisar  |  L/R filtro  |  O voltar");
         gui_present();
         unsigned k=press();if(k&SCE_CTRL_CIRCLE)break;
         if(k&SCE_CTRL_START){unsigned keep=af;apps_scan();af=keep;app_index();continue;}
@@ -214,6 +232,12 @@ static void apps_menu(unsigned initial){
         if(k&SCE_CTRL_DOWN&&ai+1<an)ai++;
         if(k&SCE_CTRL_LTRIGGER){af=(af+4)%5;ai=0;app_index();}
         if(k&SCE_CTRL_RTRIGGER){af=(af+1)%5;ai=0;app_index();}
+        if((k&SCE_CTRL_SELECT)&&an&&items[avis[ai]].kind!=A_INSTALLED){AppItem *a=&items[avis[ai]];a->selected=!a->selected;}
+        if(k&SCE_CTRL_SQUARE){
+            int mark=0;for(unsigned i=0;i<an;i++)if(items[avis[i]].kind!=A_INSTALLED&&!items[avis[i]].selected)mark=1;
+            for(unsigned i=0;i<an;i++)if(items[avis[i]].kind!=A_INSTALLED)items[avis[i]].selected=mark;
+        }
+        if(k&SCE_CTRL_TRIANGLE){review_selected_data();unsigned keep=af;apps_scan();af=keep;app_index();continue;}
         if((k&SCE_CTRL_CROSS)&&an){AppItem a=items[avis[ai]];
             if(a.kind==A_INSTALLED)uninstall_app(&a);else data_delete(&a);
             unsigned keep=af;apps_scan();af=keep;app_index();
