@@ -21,6 +21,33 @@
 #include "file.h"
 #include "utils.h"
 
+// SD2Vita USB-only clock profile; never alter GPU or storage controller clocks.
+static int usb_old_arm, usb_old_bus, usb_changed_arm, usb_changed_bus;
+static void usbClockLog(const char *phase, int arm_rc, int bus_rc) {
+  char line[256];
+  int n=snprintf(line,sizeof(line),"%s old_cpu=%d old_bus=%d cpu=%d bus=%d cpu_rc=0x%08x bus_rc=0x%08x\n",phase,usb_old_arm,usb_old_bus,scePowerGetArmClockFrequency(),scePowerGetBusClockFrequency(),(unsigned)arm_rc,(unsigned)bus_rc);
+  SceUID fd=sceIoOpen("ur0:VitaShell-usb-clock.txt",SCE_O_WRONLY|SCE_O_CREAT|SCE_O_APPEND,0600);
+  if(fd>=0){if(n>0 && n<(int)sizeof(line))sceIoWrite(fd,line,n);sceIoClose(fd);}
+}
+static void usbClockBegin(const char *path) {
+  usb_old_arm=scePowerGetArmClockFrequency();usb_old_bus=scePowerGetBusClockFrequency();
+  usb_changed_arm=usb_changed_bus=0;
+  int a=0,b=0;
+  if(strcmp(path,"sdstor0:gcd-lp-ign-entire")==0 && !checkFileExist("ur0:VitaShell-usb-stock.txt")){
+    if(usb_old_arm>0 && usb_old_arm<444){a=scePowerSetArmClockFrequency(444);usb_changed_arm=a>=0;}
+    if(usb_old_bus>0 && usb_old_bus<222){b=scePowerSetBusClockFrequency(222);usb_changed_bus=b>=0;}
+    usbClockLog("turbo",a,b);
+  }else usbClockLog("stock",a,b);
+}
+static void usbClockEnd(void) {
+  int a=0,b=0;
+  // Do not overwrite clock changes made by a separate profile during USB.
+  if(usb_changed_bus && scePowerGetBusClockFrequency()==222)b=scePowerSetBusClockFrequency(usb_old_bus);
+  if(usb_changed_arm && scePowerGetArmClockFrequency()==444)a=scePowerSetArmClockFrequency(usb_old_arm);
+  usb_changed_arm=usb_changed_bus=0;
+  usbClockLog("restore",a,b);
+}
+
 int mountGamecardUx0() {
   // Destroy other apps
   sceAppMgrDestroyOtherApp();
@@ -161,10 +188,13 @@ SceUID startUsb(const char *usbDevicePath, const char *imgFilePath, int type) {
   if (res < 0)
     goto ERROR_USBSTOR_VSTOR;
 
-  // Start USB storage
+  // Start USB storage with a bounded, temporary SD2Vita clock profile.
+  usbClockBegin(imgFilePath);
   res = sceUsbstorVStorStart(type);
-  if (res < 0)
+  if (res < 0) {
+    usbClockEnd();
     goto ERROR_USBSTOR_VSTOR;
+  }
 
   return modid;
 
@@ -186,12 +216,9 @@ int stopUsb(SceUID modid) {
   if (res < 0)
     return res;
 
-  // Start MTP driver
-  res = sceMtpIfStartDriver(1);
-  if (res < 0)
-    return res;
-
-  // Stop and unload usbdevice module
+  usbClockEnd();
+  // Restore MTP and unload our hook even if MTP fails to restart.
+  int mtp_res = sceMtpIfStartDriver(1);
   res = taiStopUnloadKernelModule(modid, 0, NULL, 0, NULL, NULL);
   if (res < 0)
     return res;
@@ -211,5 +238,5 @@ int stopUsb(SceUID modid) {
   if (checkFolderExist("uma0:"))
     remount(0xF00);
 
-  return 0;
+  return mtp_res < 0 ? mtp_res : 0;
 }

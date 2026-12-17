@@ -22,6 +22,7 @@ target_link_libraries(usbdevice
   SceUdcdForDriver_stub
   SceIofilemgrForDriver_stub
   SceSysclibForDriver_stub
+  SceThreadmgrForDriver_stub
   taihenForKernel_stub
 )
 
